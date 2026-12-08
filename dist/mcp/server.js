@@ -10803,12 +10803,18 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
         throw new Error(`[nunchi] memory server \uBBF8\uAE30\uB3D9 (port ${port}) \u2014 auto-start\uAC00 \uAEBC\uC838 \uC788\uC5B4 \uC2A4\uD3F0\uD558\uC9C0 \uC54A\uC74C`);
       }
       if (process.platform === "win32" && process.env.NUNCHI_NO_WINDOW !== "1") {
-        spawn("cmd", ["/d", "/s", "/c", `"start "Nunchi [${basename(projectDir)}]" bun "${SERVER_PATH}""`], {
-          env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir },
-          detached: true,
-          stdio: "ignore",
-          windowsVerbatimArguments: true
-        }).unref();
+        const title = `Nunchi [${basename(projectDir)}]`;
+        const env = { ...process.env, CLAUDE_PROJECT_DIR: projectDir };
+        if (Bun.which("wt") && !`${title}${projectDir}${SERVER_PATH}`.includes(";")) {
+          spawn("wt", ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH], { env, detached: true, stdio: "ignore" }).unref();
+        } else {
+          spawn("cmd", ["/d", "/s", "/c", `"start "${title}" bun "${SERVER_PATH}""`], {
+            env,
+            detached: true,
+            stdio: "ignore",
+            windowsVerbatimArguments: true
+          }).unref();
+        }
       } else {
         spawn("bun", [SERVER_PATH], {
           env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir },
@@ -10908,7 +10914,7 @@ var init_client = __esm(() => {
       super([
         `[nunchi] port ${port}\uC758 memory server\uB294 \uC774 \uD504\uB85C\uC81D\uD2B8 \uC18C\uC720\uAC00 \uC544\uB2D8`,
         `(\uC11C\uBC84: ${serverDir ?? "\uC2DD\uBCC4 \uBD88\uAC00 \u2014 \uAD6C\uBC84\uC804 \uC11C\uBC84"}, \uAE30\uB300: ${expectedDir}).`,
-        `\uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC54C\uB9B4 \uAC83: \uC81C\uBAA9\uC774 "Nunchi [...]"\uC778 \uD574\uB2F9 memory server \uCC3D\uC744 \uB2EB\uACE0 \uC138\uC158\uC744 \uB2E4\uC2DC \uC2DC\uC791\uD558\uAC70\uB098,`,
+        `\uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC54C\uB9B4 \uAC83: \uC81C\uBAA9\uC774 "Nunchi [...]"\uC778 \uD574\uB2F9 memory server \uD0ED(\uB610\uB294 \uCC3D)\uC744 \uB2EB\uACE0 \uC138\uC158\uC744 \uB2E4\uC2DC \uC2DC\uC791\uD558\uAC70\uB098,`,
         `\uC774 \uD504\uB85C\uC81D\uD2B8 .claude/nunchi.json\uC758 "port"\uC5D0 \uB2E4\uB978 \uD3EC\uD2B8 \uBC88\uD638\uB97C \uC9C0\uC815\uD558\uBA74 \uB2E4\uC74C \uC138\uC158\uBD80\uD130 \uD574\uACB0\uB41C\uB2E4.`
       ].join(" "));
       this.port = port;

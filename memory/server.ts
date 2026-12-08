@@ -496,7 +496,7 @@ if (import.meta.main) {
     ].join("\n")
   );
 
-  // 'o' 키로 웹 대시보드 열기 — 새 터미널 창에서 서버가 뜨는 환경(win32) 편의 기능.
+  // 'o' 키로 웹 대시보드 열기 — 터미널 탭·창에서 서버가 뜨는 환경(win32) 편의 기능.
   // detached 스폰(stdio ignore)에선 isTTY가 아니므로 자동으로 비활성화된다
   if (process.stdin.isTTY) {
     process.stdin.setRawMode(true);
