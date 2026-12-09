@@ -199,11 +199,16 @@ const label = (r: MemoryEntryLite): string =>
     ? `권장·${r.kind === "method" ? "방법" : "강도"}`
     : SECTION_LABEL[r.section] ?? r.section;
 
+// 작업 기록의 신뢰도는 재확인 횟수다 — 숫자 대신 얼마나 믿고 따를지가 읽히게 쓴다.
+// 그 밖의 섹션은 "신뢰도 3+ = 코어" 의미와 묶여 있어 숫자를 그대로 둔다
+const trust = (r: MemoryEntryLite): string =>
+  r.section !== "task" ? `신뢰도${r.confidence}` : r.confidence <= 1 ? "미검증" : `재확인 ${r.confidence - 1}회`;
+
 export function formatMemoryEntries(rows: MemoryEntryLite[]): string {
   return rows
     .map(
       (r) =>
-        `- (#${r.id}) [${label(r)}·신뢰도${r.confidence}] ${r.area}: ${r.rule} (근거: ${r.evidence})`
+        `- (#${r.id}) [${label(r)}·${trust(r)}] ${r.area}: ${r.rule} (근거: ${r.evidence})`
     )
     .join("\n");
 }

@@ -175,6 +175,10 @@ test(
       const mr = await call(10, "nunchi_update", { id: mId, action: "reverse", evidence: "2026-11-05 x" });
       expect(mr.result?.isError).toBe(true);
       expect(mr.result!.content[0].text).toContain("방법 기록(method)은 edit·remove");
+      // 신뢰도는 confirm으로만 오른다 — edit에 confidence를 넘겨도 바뀌지 않는다
+      const ce = await call(12, "nunchi_update", { id: envId, action: "edit", confidence: 9, rule: "BOM 주의 (PowerShell 5.1)" });
+      const after = JSON.parse((await call(13, "nunchi_list", { ids: [envId] })).result!.content[0].text).rows[0];
+      expect([ce.result?.isError ?? false, after.confidence, after.rule]).toEqual([false, 1, "BOM 주의 (PowerShell 5.1)"]);
       // 도구 스키마: section enum에 forgive 없음·recommend 있음
       send({ jsonrpc: "2.0", id: 11, method: "tools/list" });
       await proc.stdin.flush();

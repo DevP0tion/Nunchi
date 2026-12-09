@@ -96,7 +96,7 @@ server.registerTool(
   "nunchi_update",
   {
     description:
-      "기존 항목 갱신. confirm=재확인(신뢰도 +1, 날짜 갱신 — task 재수행 무사고에도 사용), reverse=반전 규칙('권장(강도)'을 따르다 사고 → punish로 이동+신뢰도 1 리셋+근거 교체, evidence 필수, recommend·level 전용 — 방법 기록(method)과 task는 edit·remove), edit=필드 수정(task 플레이북 절차 교정도 edit), remove=정제 삭제('벌주는 것'은 사용자 확인 없이 삭제 금지), promote=관찰 승격(id=대표 관찰, sources로 추가 관찰, 새 항목의 section/area/rule/evidence 필수 — 출처가 계보로 보존된다), link=자유 참조 연결(refs 필수).",
+      "기존 항목 갱신. confirm=재확인(신뢰도 +1, 날짜 갱신 — task는 다른 작업에서 플레이북을 다시 써서 그대로 유효했을 때), reverse=반전 규칙('권장(강도)'을 따르다 사고 → punish로 이동+신뢰도 1 리셋+근거 교체, evidence 필수, recommend·level 전용 — 방법 기록(method)과 task는 edit·remove), edit=필드 수정(task 플레이북 절차 교정도 edit — 절차를 고치면 신뢰도는 1로 돌아간다. 신뢰도는 confirm으로만 오른다), remove=정제 삭제('벌주는 것'은 사용자 확인 없이 삭제 금지), promote=관찰 승격(id=대표 관찰, sources로 추가 관찰, 새 항목의 section/area/rule/evidence 필수 — 출처가 계보로 보존된다), link=자유 참조 연결(refs 필수).",
     inputSchema: {
       id: z.number().int(),
       action: z.enum(["confirm", "reverse", "edit", "remove", "promote", "link"]),
@@ -106,7 +106,6 @@ server.registerTool(
       evidence: evidence.optional(),
       kind: kind.optional(),
       keywords,
-      confidence: z.number().int().min(1).optional(),
       sources: z.array(z.number().int()).optional().describe("promote 시 추가 근거 관찰 id들"),
       refs: z.array(z.number().int()).optional().describe("link 시 참조 항목 id들"),
       session_id: session_id.describe("SessionStart가 주입한 이 세션 id — confirm에서만 쓰인다(주제 신뢰도 +1)"),
@@ -123,7 +122,7 @@ server.registerTool(
         return ok({
           id: await m.promote([id, ...(sources ?? [])], {
             section: f.section, area: f.area, rule: f.rule,
-            evidence: f.evidence, confidence: f.confidence, kind: f.kind,
+            evidence: f.evidence, kind: f.kind,
           }),
         });
       }

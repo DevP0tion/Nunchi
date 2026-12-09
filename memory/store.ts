@@ -470,6 +470,9 @@ export function createMemoryStore(db: Database) {
           // 신뢰도 5인 level을 method로 바꿔 곧바로 코어에 넣는 경로를 막는다 (지정 신뢰도보다 우선)
           if (kind !== null) clean.confidence = 1;
         }
+        // 작업 기록의 절차(rule)가 바뀌면 그동안의 재확인은 새 절차의 것이 아니다 — 1로 되돌린다 (지정 신뢰도보다 우선).
+        // 대시보드는 저장마다 모든 필드를 재전송하므로 필드 유무가 아니라 값이 바뀌었는지로 판정한다
+        if (section === "task" && clean.rule !== undefined && clean.rule !== cur.rule) clean.confidence = 1;
         applyFields(cur, clean);
         logEvent("edit", id, clean);
         return true;

@@ -167,6 +167,22 @@ test("search strict(훅 자동 주입): 2자 ASCII 무시, 2자 단어 하나만
   expect(s.search(["ui"], { limit: 5 }).map((r) => r.id).sort()).toEqual([d, g].sort());
 });
 
+test("update: 작업 기록의 rule이 바뀌면 신뢰도 1로 (같은 값 재전송·다른 섹션·다른 필드는 유지), replay 동등", () => {
+  const db = new Database(":memory:");
+  const s = createMemoryStore(db);
+  const t = s.add({ section: "task", area: "[릴리스: 배포]", rule: "접근: A", evidence: "e", confidence: 4 });
+  const e = s.add({ section: "env", area: "[윈도우]", rule: "r", evidence: "e", confidence: 4 });
+  s.update(t, { rule: "접근: A", evidence: "e2", area: "[릴리스: 배포 절차]" }); // 대시보드식 전체 재전송 — rule 값은 그대로
+  expect(s.get(t)!.confidence).toBe(4);
+  s.update(e, { rule: "r2" });
+  expect(s.get(e)!.confidence).toBe(4);
+  s.update(t, { rule: "접근: B", confidence: 9 });
+  expect(s.get(t)!.confidence).toBe(1);
+  const before = db.query(`SELECT id, rule, confidence FROM memory ORDER BY id`).all();
+  rebuildDerived(db);
+  expect(db.query(`SELECT id, rule, confidence FROM memory ORDER BY id`).all()).toEqual(before);
+});
+
 test("search strict: 작업 기록은 area에 걸린 단어가 있어야 한다 (본문에만 걸리면 제외)", () => {
   const s = makeStore();
   const t = s.add({ section: "task", area: "[릴리스: 버전 배포]", rule: "접근: 플러그인 캐시를 비우고 테스트를 돌린다", evidence: "2026-09-30 완료" });

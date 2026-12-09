@@ -144,10 +144,10 @@ function resolveDocPath(projectDir, cfg) {
   return join(resolveDocDir(projectDir, cfg), DOC_FILENAME);
 }
 function formatMemoryEntries(rows) {
-  return rows.map((r) => `- (#${r.id}) [${label(r)}\xB7\uC2E0\uB8B0\uB3C4${r.confidence}] ${r.area}: ${r.rule} (\uADFC\uAC70: ${r.evidence})`).join(`
+  return rows.map((r) => `- (#${r.id}) [${label(r)}\xB7${trust(r)}] ${r.area}: ${r.rule} (\uADFC\uAC70: ${r.evidence})`).join(`
 `);
 }
-var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.14.0", DEFAULTS, DOC_FILENAME = "calibration.md", SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section;
+var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.14.0", DEFAULTS, DOC_FILENAME = "calibration.md", SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section, trust = (r) => r.section !== "task" ? `\uC2E0\uB8B0\uB3C4${r.confidence}` : r.confidence <= 1 ? "\uBBF8\uAC80\uC99D" : `\uC7AC\uD655\uC778 ${r.confidence - 1}\uD68C`;
 var init_config = __esm(() => {
   PLUGIN_ROOT = fileURLToPath(new URL(BUNDLED ? "../../" : "../", import.meta.url));
   DEFAULTS = {
@@ -4632,7 +4632,7 @@ try {
           blocks.push(`[nunchi] \uC774\uBC88 \uC694\uCCAD \uAD00\uB828 \uBCF4\uC815 \uD56D\uBAA9:
 ${fmt(newCal)}`);
         if (newTasks.length)
-          blocks.push(`[nunchi] \uC774\uBC88 \uC694\uCCAD \uAD00\uB828 \uC791\uC5C5 \uAE30\uB85D (\uC720\uC0AC \uC791\uC5C5 \uD50C\uB808\uC774\uBD81 \u2014 \uC808\uCC28\uAC00 \uC2E4\uC81C\uC640 \uB2E4\uB974\uBA74 nunchi_update\uB85C \uAD50\uC815\uD560 \uAC83):
+          blocks.push(`[nunchi] \uC774\uBC88 \uC694\uCCAD \uAD00\uB828 \uC791\uC5C5 \uAE30\uB85D (\uC720\uC0AC \uC791\uC5C5 \uD50C\uB808\uC774\uBD81 \u2014 \uBBF8\uAC80\uC99D\uC740 \uB2E8\uACC4\uB9C8\uB2E4 \uC2E4\uC81C\uC640 \uB300\uC870\uD558\uBA70 \uC4F0\uACE0, \uC7AC\uD655\uC778\uB41C \uAC83\uC740 \uADF8\uB300\uB85C \uB530\uB978\uB2E4. \uB9C8\uCE58\uBA74 \uADF8\uB300\uB85C \uC720\uD6A8 \u2192 nunchi_update(confirm), \uC5B4\uAE0B\uB0A8 \u2192 edit\uB85C \uAD50\uC815):
 ${fmt(newTasks)}`);
         if (docDir && newCal.length + newTasks.length) {
           for (const r of [...newCal, ...newTasks])

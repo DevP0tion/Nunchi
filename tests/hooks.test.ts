@@ -189,13 +189,21 @@ test(
       expect(ctx).toContain("관련 보정 항목");
       expect(ctx).toContain("일회성 스크립트 테스트 생략 가능"); // 보정 블록
       expect(ctx).toContain("관련 작업 기록");
-      expect(ctx).toContain("[작업 기록·신뢰도"); // SECTION_LABEL task
+      expect(ctx).toContain("[작업 기록·미검증]"); // 작업 기록은 신뢰도 숫자 대신 검증 단계
+      expect(ctx).toContain("[권장·강도·신뢰도1]"); // 그 밖의 섹션은 숫자 그대로
       expect(ctx).toContain("접근: 테스트 먼저"); // task 블록
       // task만 매칭되는 프롬프트 → 보정 블록 생략
       const onlyTask = await runHook("user-prompt-submit.ts", dir, { prompt: "리팩토링 스토어 절차" });
       const ctx2 = JSON.parse(onlyTask).hookSpecificOutput.additionalContext as string;
       expect(ctx2).toContain("관련 작업 기록");
       expect(ctx2).not.toContain("관련 보정 항목");
+      // 재확인 2번 → "재확인 2회". 절차(rule)를 고치면 다시 미검증
+      const tid = (await mem.list({ section: "task" }))[0].id;
+      await mem.update(tid, { confirm: true });
+      await mem.update(tid, { confirm: true });
+      expect(await runHook("user-prompt-submit.ts", dir, { prompt: "리팩토링 스토어 절차" })).toContain("[작업 기록·재확인 2회]");
+      await mem.update(tid, { rule: "접근: 타입부터 고친다" });
+      expect(await runHook("user-prompt-submit.ts", dir, { prompt: "리팩토링 스토어 절차" })).toContain("[작업 기록·미검증]");
     } finally {
       await mem.shutdown();
       await rmProject(dir);

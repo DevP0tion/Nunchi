@@ -80,7 +80,7 @@ try {
         if (newCal.length) blocks.push(`[nunchi] 이번 요청 관련 보정 항목:\n${fmt(newCal)}`);
         if (newTasks.length)
           blocks.push(
-            `[nunchi] 이번 요청 관련 작업 기록 (유사 작업 플레이북 — 절차가 실제와 다르면 nunchi_update로 교정할 것):\n${fmt(newTasks)}`
+            `[nunchi] 이번 요청 관련 작업 기록 (유사 작업 플레이북 — 미검증은 단계마다 실제와 대조하며 쓰고, 재확인된 것은 그대로 따른다. 마치면 그대로 유효 → nunchi_update(confirm), 어긋남 → edit로 교정):\n${fmt(newTasks)}`
           );
         if (docDir && newCal.length + newTasks.length) {
           for (const r of [...newCal, ...newTasks]) seen[r.id] = r.updated_at ?? "";

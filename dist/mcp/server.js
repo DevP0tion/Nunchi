@@ -10622,10 +10622,10 @@ function resolveDocPath(projectDir, cfg) {
   return join(resolveDocDir(projectDir, cfg), DOC_FILENAME);
 }
 function formatMemoryEntries(rows) {
-  return rows.map((r) => `- (#${r.id}) [${label(r)}\xB7\uC2E0\uB8B0\uB3C4${r.confidence}] ${r.area}: ${r.rule} (\uADFC\uAC70: ${r.evidence})`).join(`
+  return rows.map((r) => `- (#${r.id}) [${label(r)}\xB7${trust(r)}] ${r.area}: ${r.rule} (\uADFC\uAC70: ${r.evidence})`).join(`
 `);
 }
-var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.14.0", DEFAULTS, DOC_FILENAME = "calibration.md", SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section;
+var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.14.0", DEFAULTS, DOC_FILENAME = "calibration.md", SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section, trust = (r) => r.section !== "task" ? `\uC2E0\uB8B0\uB3C4${r.confidence}` : r.confidence <= 1 ? "\uBBF8\uAC80\uC99D" : `\uC7AC\uD655\uC778 ${r.confidence - 1}\uD68C`;
 var init_config = __esm(() => {
   PLUGIN_ROOT = fileURLToPath(new URL(BUNDLED ? "../../" : "../", import.meta.url));
   DEFAULTS = {
@@ -23754,7 +23754,7 @@ server.registerTool("nunchi_record", {
   }
 });
 server.registerTool("nunchi_update", {
-  description: "\uAE30\uC874 \uD56D\uBAA9 \uAC31\uC2E0. confirm=\uC7AC\uD655\uC778(\uC2E0\uB8B0\uB3C4 +1, \uB0A0\uC9DC \uAC31\uC2E0 \u2014 task \uC7AC\uC218\uD589 \uBB34\uC0AC\uACE0\uC5D0\uB3C4 \uC0AC\uC6A9), reverse=\uBC18\uC804 \uADDC\uCE59('\uAD8C\uC7A5(\uAC15\uB3C4)'\uC744 \uB530\uB974\uB2E4 \uC0AC\uACE0 \u2192 punish\uB85C \uC774\uB3D9+\uC2E0\uB8B0\uB3C4 1 \uB9AC\uC14B+\uADFC\uAC70 \uAD50\uCCB4, evidence \uD544\uC218, recommend\xB7level \uC804\uC6A9 \u2014 \uBC29\uBC95 \uAE30\uB85D(method)\uACFC task\uB294 edit\xB7remove), edit=\uD544\uB4DC \uC218\uC815(task \uD50C\uB808\uC774\uBD81 \uC808\uCC28 \uAD50\uC815\uB3C4 edit), remove=\uC815\uC81C \uC0AD\uC81C('\uBC8C\uC8FC\uB294 \uAC83'\uC740 \uC0AC\uC6A9\uC790 \uD655\uC778 \uC5C6\uC774 \uC0AD\uC81C \uAE08\uC9C0), promote=\uAD00\uCC30 \uC2B9\uACA9(id=\uB300\uD45C \uAD00\uCC30, sources\uB85C \uCD94\uAC00 \uAD00\uCC30, \uC0C8 \uD56D\uBAA9\uC758 section/area/rule/evidence \uD544\uC218 \u2014 \uCD9C\uCC98\uAC00 \uACC4\uBCF4\uB85C \uBCF4\uC874\uB41C\uB2E4), link=\uC790\uC720 \uCC38\uC870 \uC5F0\uACB0(refs \uD544\uC218).",
+  description: "\uAE30\uC874 \uD56D\uBAA9 \uAC31\uC2E0. confirm=\uC7AC\uD655\uC778(\uC2E0\uB8B0\uB3C4 +1, \uB0A0\uC9DC \uAC31\uC2E0 \u2014 task\uB294 \uB2E4\uB978 \uC791\uC5C5\uC5D0\uC11C \uD50C\uB808\uC774\uBD81\uC744 \uB2E4\uC2DC \uC368\uC11C \uADF8\uB300\uB85C \uC720\uD6A8\uD588\uC744 \uB54C), reverse=\uBC18\uC804 \uADDC\uCE59('\uAD8C\uC7A5(\uAC15\uB3C4)'\uC744 \uB530\uB974\uB2E4 \uC0AC\uACE0 \u2192 punish\uB85C \uC774\uB3D9+\uC2E0\uB8B0\uB3C4 1 \uB9AC\uC14B+\uADFC\uAC70 \uAD50\uCCB4, evidence \uD544\uC218, recommend\xB7level \uC804\uC6A9 \u2014 \uBC29\uBC95 \uAE30\uB85D(method)\uACFC task\uB294 edit\xB7remove), edit=\uD544\uB4DC \uC218\uC815(task \uD50C\uB808\uC774\uBD81 \uC808\uCC28 \uAD50\uC815\uB3C4 edit \u2014 \uC808\uCC28\uB97C \uACE0\uCE58\uBA74 \uC2E0\uB8B0\uB3C4\uB294 1\uB85C \uB3CC\uC544\uAC04\uB2E4. \uC2E0\uB8B0\uB3C4\uB294 confirm\uC73C\uB85C\uB9CC \uC624\uB978\uB2E4), remove=\uC815\uC81C \uC0AD\uC81C('\uBC8C\uC8FC\uB294 \uAC83'\uC740 \uC0AC\uC6A9\uC790 \uD655\uC778 \uC5C6\uC774 \uC0AD\uC81C \uAE08\uC9C0), promote=\uAD00\uCC30 \uC2B9\uACA9(id=\uB300\uD45C \uAD00\uCC30, sources\uB85C \uCD94\uAC00 \uAD00\uCC30, \uC0C8 \uD56D\uBAA9\uC758 section/area/rule/evidence \uD544\uC218 \u2014 \uCD9C\uCC98\uAC00 \uACC4\uBCF4\uB85C \uBCF4\uC874\uB41C\uB2E4), link=\uC790\uC720 \uCC38\uC870 \uC5F0\uACB0(refs \uD544\uC218).",
   inputSchema: {
     id: numberType().int(),
     action: enumType(["confirm", "reverse", "edit", "remove", "promote", "link"]),
@@ -23764,7 +23764,6 @@ server.registerTool("nunchi_update", {
     evidence: evidence.optional(),
     kind: kind.optional(),
     keywords,
-    confidence: numberType().int().min(1).optional(),
     sources: arrayType(numberType().int()).optional().describe("promote \uC2DC \uCD94\uAC00 \uADFC\uAC70 \uAD00\uCC30 id\uB4E4"),
     refs: arrayType(numberType().int()).optional().describe("link \uC2DC \uCC38\uC870 \uD56D\uBAA9 id\uB4E4"),
     session_id: session_id.describe("SessionStart\uAC00 \uC8FC\uC785\uD55C \uC774 \uC138\uC158 id \u2014 confirm\uC5D0\uC11C\uB9CC \uC4F0\uC778\uB2E4(\uC8FC\uC81C \uC2E0\uB8B0\uB3C4 +1)")
@@ -23785,7 +23784,6 @@ server.registerTool("nunchi_update", {
           area: f.area,
           rule: f.rule,
           evidence: f.evidence,
-          confidence: f.confidence,
           kind: f.kind
         })
       });
