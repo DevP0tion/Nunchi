@@ -1,9 +1,12 @@
 #!/usr/bin/env bun
 // nunchi Stop hook (Bun)
-// 매 응답 종료 시 카운트를 올리고, CHECK_EVERY 턴마다 한 번
-// "이번 구간에 예측 어긋남이 있었나?" 점검을 강제한다 (decision: block).
+// 매 응답 종료 시 이 세션 transcript의 새 줄만 읽어 구간 상태를 쌓고, 아래 중 하나면 점검을 강제한다 (decision: block).
+//  (a) 작업 신호(커밋·푸시 또는 편집 EDIT_THRESHOLD회)가 있는데 작업 기록이 없다
+//  (b) 작업 신호가 있는데, 자동 주입된 보정 항목 중 갱신(confirm·edit·reverse)이 없는 것이 있다
+//  (c) CHECK_EVERY턴 동안 기록이 하나도 없다
+// 턴 수만 세던 때는 대부분의 세션(사용자 메시지 1~5회)에서 점검이 뜨지 않았다.
 // - stop_hook_active 가드로 무한 루프 방지
-// - 구간 내에 이 세션이 보정 DB에 기록했으면 점검 생략 (중복 잔소리 방지)
+// - 문구에는 해당하는 질문만 넣는다 (이미 기록한 종류는 다시 묻지 않는다)
 import { closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -15,6 +18,8 @@ const CHECK_EVERY = Math.max(
   2,
   parseInt(process.env.NUNCHI_CHECK_EVERY || "10", 10) || 10
 );
+// 커밋 없이 끝나는 작업을 잡는 기준. 편집마다 점검하면 연속된 작은 수정 턴마다 뜬다 (과거 기록 재생으로 정한 값)
+const EDIT_THRESHOLD = 10;
 const STATE_TTL_MS = 7 * 86400_000;
 
 const input = await readStdinJson();
@@ -25,11 +30,26 @@ const statePath = join(stateDir, `${sessionId}.json`);
 
 interface State {
   count: number;
-  /** 지난 점검 시점의 transcript 바이트 길이 — 이번 구간은 여기서부터 */
+  /** transcript를 여기까지 읽었다 (바이트) — 다음 Stop은 여기서부터 */
   offset: number;
+  // ── 구간 값: 점검이 뜨거나 구간이 닫히면 비운다 ──
+  edits: number;
+  commit: boolean;
+  /** 작업 기록(task) 신규·갱신이 있었다 */
+  taskRec: boolean;
+  /** 그 밖의 기록·갱신(벌주는 것·권장·환경·관찰)이 있었다 */
+  calRec: boolean;
+  /** 자동 주입된 보정 항목 id → 라벨 (작업 기록 제외) */
+  injected: Record<string, string>;
+  /** nunchi_update가 닿은 id */
+  updated: number[];
+  // ── 세션 값 ──
+  /** 주입·검색 결과로 본 작업 기록 id — 이 id의 update는 작업 기록으로 센다 (지난 구간에 주입된 것도) */
+  taskIds: number[];
 }
 
-let state: State = { count: 0, offset: 0 };
+const interval = () => ({ count: 0, edits: 0, commit: false, taskRec: false, calRec: false, injected: {}, updated: [] });
+let state: State = { ...interval(), offset: 0, taskIds: [] };
 try {
   state = { ...state, ...JSON.parse(readFileSync(statePath, "utf8")) };
 } catch {
@@ -57,32 +77,113 @@ if (input.stop_hook_active) {
   process.exit(0);
 }
 
+/** transcript 줄에서 작업 신호·기록·주입을 구간 상태에 쌓는다 (Claude Code jsonl 형식) */
+function scan(text: string): void {
+  for (const line of text.split("\n")) {
+    if (!line.includes('"tool_use"') && !line.includes("nunchi")) continue; // 대부분의 줄은 파싱하지 않는다
+    let j: any;
+    try {
+      j = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const a = j.attachment;
+    if (a?.type === "hook_additional_context" && a.hookEvent === "UserPromptSubmit") {
+      const c = Array.isArray(a.content) ? a.content.join("\n") : String(a.content ?? "");
+      // "- (#12) [환경 특이사항·신뢰도1] …" — formatMemoryEntries 형식
+      if (c.includes("[nunchi]"))
+        for (const m of c.matchAll(/\(#(\d+)\) \[([^·\]]+)/g)) {
+          if (m[2] === "작업 기록") state.taskIds.push(+m[1]);
+          else state.injected[m[1]] = m[2];
+        }
+    }
+    const content = j.message?.content;
+    if (!Array.isArray(content)) continue;
+    for (const c of content) {
+      // nunchi_search·nunchi_list 결과에 나온 작업 기록 id
+      if (j.type === "user" && c.type === "tool_result")
+        for (const m of JSON.stringify(c.content ?? "").matchAll(/\\"id\\":(\d+),\\"section\\":\\"task\\"/g))
+          state.taskIds.push(+m[1]);
+      if (j.type !== "assistant" || c.type !== "tool_use") continue;
+      const name = String(c.name);
+      const inp = c.input ?? {};
+      if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(name)) state.edits++;
+      // git의 하위 명령이 commit·push일 때만 (git log --grep commit 같은 인자는 세지 않는다)
+      else if (/^(Bash|PowerShell)$/.test(name) && /\bgit\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit|push)\b/.test(String(inp.command ?? "")))
+        state.commit = true;
+      else if (/nunchi_record$/.test(name)) {
+        if (inp.section === "task") state.taskRec = true;
+        else state.calRec = true;
+      } else if (/nunchi_update$/.test(name)) {
+        const id = Number(inp.id);
+        if (state.taskIds.includes(id)) state.taskRec = true;
+        else state.calRec = true;
+        state.updated.push(id);
+      }
+    }
+  }
+  state.taskIds = [...new Set(state.taskIds)];
+}
+
+// DB 전체의 마지막 기록 시각은 같은 DB를 쓰는 동시 세션의 기록까지 세므로 쓰지 않는다 — 이 세션의 transcript만 본다.
+// shortcut: 서브에이전트의 편집·커밋·기록은 subagents/*.jsonl에 남아 보이지 않는다, 서브에이전트 위주 세션에서 점검이 비면 그 파일도 읽는다
+try {
+  const fd = openSync(String(input.transcript_path), "r");
+  try {
+    const size = fstatSync(fd).size;
+    const from = size < state.offset ? 0 : state.offset; // 파일이 새로 쓰였으면 처음부터
+    const buf = Buffer.alloc(size - from);
+    readSync(fd, buf, 0, buf.length, from);
+    // 쓰는 중인 마지막 줄은 다음 Stop에 읽는다
+    const end = buf.lastIndexOf(0x0a) + 1;
+    scan(buf.subarray(0, end).toString("utf8"));
+    state.offset = from + end;
+  } finally {
+    closeSync(fd);
+  }
+} catch {
+  /* transcript 없음·읽기 실패 — 신호·기록 없음으로 본다 (턴 수 점검은 그대로 뜬다) */
+}
+
 state.count += 1;
 
-let block = false;
-if (state.count >= CHECK_EVERY) {
-  // 이 세션의 transcript에서 구간 내 기록 도구 호출을 찾는다. DB 전체의 마지막 기록 시각은
-  // 같은 DB를 쓰는 동시 세션의 기록까지 세므로 쓰지 않는다.
-  // ponytail: 서브에이전트의 기록은 subagents/*.jsonl에 남아 보이지 않는다 — 과검(한 번 더 점검) 쪽으로 틀린다
-  let recorded = false;
-  try {
-    const fd = openSync(String(input.transcript_path), "r");
-    try {
-      const size = fstatSync(fd).size;
-      const from = size < state.offset ? 0 : state.offset; // 파일이 새로 쓰였으면 처음부터
-      const buf = Buffer.alloc(size - from);
-      readSync(fd, buf, 0, buf.length, from);
-      recorded = /"name":"[^"]*nunchi_(?:record|update)"/.test(buf.toString("utf8"));
-      state.offset = size;
-    } finally {
-      closeSync(fd);
-    }
-  } catch {
-    /* transcript 없음·읽기 실패 — 기록 없음으로 보고 점검한다 */
-  }
-  block = !recorded;
-  state.count = 0;
-  // 끝난 세션의 상태 파일 정리 — 점검 턴에만 (매 턴 디렉터리를 훑지 않는다)
+const work = state.commit || state.edits >= EDIT_THRESHOLD;
+const pending = Object.keys(state.injected).filter((id) => !state.updated.includes(+id));
+const periodic = state.count >= CHECK_EVERY;
+const block = (work && (!state.taskRec || pending.length > 0)) || (periodic && !state.taskRec && !state.calRec);
+
+let reason = "";
+if (block) {
+  const trigger = state.commit ? "커밋·푸시 뒤" : work ? `편집 ${state.edits}회` : `${CHECK_EVERY}턴`;
+  const ask: string[] = [];
+  if (!state.calRec)
+    ask.push(
+      `(A) 이번 구간에 예측과 실제가 어긋난 경우가 있었는가? (1) 과잉 대응 (2) 과소 대응 (3) 환경 특이사항 (4) 예측보다 좋았던 접근·사용자가 좋다고 한 방식(→ 권장·method) — ` +
+        `있었다면 nunchi_record(신규) 또는 nunchi_update(action: confirm 재확인 / '권장(강도)'을 따르다 사고 → reverse, '권장(방법)'이 틀렸으면 edit·remove).`
+    );
+  if (!state.taskRec)
+    ask.push(
+      `(B) 이번 구간에 완결된 작업(산출물이 남는 요청 단위)이 있는가? — ` +
+        `있다면 유사 task 항목을 검색해 nunchi_update(edit 절차 교정 / confirm 재확인), 없으면 nunchi_record(section: task)로 기록.`
+    );
+  if (!state.calRec)
+    ask.push(
+      `(C) 확신은 없지만 과잉/과소가 의심된 순간이 있었는가? — ` +
+        `있다면 nunchi_record(section: observe)로 관찰만 남길 것 (자동 회수 제외 — 부담 없음, 반복되면 promote로 승격).`
+    );
+  if (pending.length)
+    ask.push(
+      `(D) 이번 구간에 자동 주입된 항목: ${pending.map((id) => `#${id}(${state.injected[id]})`).join(", ")} — ` +
+        `실제로 적용한 항목만: 그대로 유효했으면 nunchi_update(confirm), 어긋났으면 edit(방법) 또는 reverse(권장 강도). 적용하지 않은 항목은 판단하지 말 것.`
+    );
+  reason = `[nunchi] 점검(${trigger}): ${ask.join(" ")} 해당하는 것이 없으면 "보정·작업 특이사항 없음" 한 줄만 답하고 종료할 것.`;
+}
+
+// 구간을 닫는다: 점검이 떴거나, 턴 수가 찼거나, 작업 기록이 남았고 물을 주입 항목도 없다
+if (block || periodic || (state.taskRec && !pending.length)) state = { ...state, ...interval() };
+
+if (periodic) {
+  // 끝난 세션의 상태 파일 정리 — 턴 수가 찬 턴에만 (매 턴 디렉터리를 훑지 않는다)
   try {
     for (const f of readdirSync(stateDir)) {
       const p = join(stateDir, f);
@@ -95,20 +196,5 @@ if (state.count >= CHECK_EVERY) {
 
 save();
 
-if (block) {
-  process.stdout.write(
-    JSON.stringify({
-      decision: "block",
-      reason:
-        `[nunchi] 주기 점검(${CHECK_EVERY}턴): ` +
-        `(A) 이번 구간에 예측과 실제가 어긋난 경우가 있었는가? (1) 과잉 대응 (2) 과소 대응 (3) 환경 특이사항 (4) 예측보다 좋았던 접근·사용자가 좋다고 한 방식(→ 권장·method) — ` +
-        `있었다면 nunchi_record(신규) 또는 nunchi_update(action: confirm 재확인 / '권장(강도)'을 따르다 사고 → reverse, '권장(방법)'이 틀렸으면 edit·remove). ` +
-        `(B) 이번 구간에 완결된 작업(산출물이 남는 요청 단위)이 있는가? — ` +
-        `있다면 유사 task 항목을 검색해 nunchi_update(edit 절차 교정 / confirm 재확인), 없으면 nunchi_record(section: task)로 기록. ` +
-        `(C) 확신은 없지만 과잉/과소가 의심된 순간이 있었는가? — ` +
-        `있다면 nunchi_record(section: observe)로 관찰만 남길 것 (자동 회수 제외 — 부담 없음, 반복되면 promote로 승격). ` +
-        `셋 다 없었다면 "보정·작업 특이사항 없음" 한 줄만 답하고 종료할 것.`,
-    })
-  );
-}
+if (block) process.stdout.write(JSON.stringify({ decision: "block", reason }));
 process.exit(0);

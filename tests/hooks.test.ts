@@ -254,8 +254,73 @@ test(
 );
 
 /** 기록 도구 호출 1건이 담긴 transcript 행 (Claude Code jsonl 형식) */
-const toolUseLine = (name: string) =>
-  JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t", name, input: {} }] } }) + "\n";
+const toolUseLine = (name: string, input: object = {}) =>
+  JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t", name, input }] } }) + "\n";
+/** UserPromptSubmit 훅이 자동 주입한 블록이 담긴 transcript 행 */
+const injectedLine = (text: string) =>
+  JSON.stringify({ type: "attachment", attachment: { type: "hook_additional_context", hookEvent: "UserPromptSubmit", content: [`[nunchi] 이번 요청 관련 항목:\n${text}`] } }) + "\n";
+
+test(
+  "stop-check: 작업 신호(커밋·푸시, 편집 10회)가 있으면 턴 수와 무관하게 점검, 문구는 빠진 기록만 묻는다",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nunchi-hook-stop-work-"));
+    const REC = "mcp__plugin_nunchi_nunchi__nunchi_record";
+    const UPD = "mcp__plugin_nunchi_nunchi__nunchi_update";
+    const commit = toolUseLine("Bash", { command: "git add -A && git commit -m x" });
+    let n = 0;
+    /** 새 세션: transcript에 줄을 쌓고 Stop을 한 번 돌린다 */
+    const session = () => {
+      const transcript = join(dir, `s${++n}.jsonl`);
+      writeFileSync(transcript, "");
+      const sid = `w${Date.now()}-${n}`;
+      return async (...lines: string[]) => {
+        appendFileSync(transcript, lines.join(""));
+        const out = await runHook("stop-check.ts", dir, { session_id: sid, transcript_path: transcript, cwd: dir });
+        return out ? (JSON.parse(out).reason as string) : "";
+      };
+    };
+    try {
+      // 커밋 + 기록 없음 → 첫 턴에도 점검. 다음 턴은 같은 커밋을 다시 세지 않는다
+      let stop = session();
+      const r1 = await stop(commit);
+      expect(r1).toContain("커밋·푸시 뒤");
+      expect(r1).toContain("(A)");
+      expect(r1).toContain("(B) 이번 구간에 완결된 작업");
+      expect(await stop()).toBe("");
+      // 환경 기록만 있고 커밋 → 작업 기록만 묻는다
+      stop = session();
+      const r2 = await stop(toolUseLine(REC, { section: "env" }), toolUseLine("PowerShell", { command: "git push origin dev" }));
+      expect(r2).toContain("(B)");
+      expect(r2).not.toContain("(A)");
+      // 작업 기록 + 커밋 → 통과. git의 하위 명령이 아닌 commit은 세지 않는다
+      stop = session();
+      expect(await stop(toolUseLine(REC, { section: "task" }), commit)).toBe("");
+      expect(await stop(toolUseLine("Bash", { command: "git log --grep commit" }))).toBe("");
+      // 편집 9회 → 통과, 10회째 → 점검
+      stop = session();
+      expect(await stop(toolUseLine("Edit").repeat(9))).toBe("");
+      expect(await stop(toolUseLine("Write"))).toContain("편집 10회");
+      // 주입된 보정 항목은 지목해서 묻는다 — 작업 기록이 있어도 따로 판정
+      stop = session();
+      const r5 = await stop(injectedLine("- (#6) [벌주는 것·신뢰도1] [릴리스]: r (근거: e)\n- [주제] (#12) [환경 특이사항·신뢰도2] [git]: r (근거: e)"),
+        toolUseLine(UPD, { id: 12, action: "confirm" }), toolUseLine(REC, { section: "task" }), commit);
+      expect(r5).toContain("(D) 이번 구간에 자동 주입된 항목: #6(벌주는 것) —");
+      expect(r5).not.toContain("#12");
+      expect(r5).not.toContain("(B)");
+      // 주입된 항목을 모두 갱신했으면 통과
+      stop = session();
+      expect(await stop(injectedLine("- (#6) [벌주는 것·신뢰도1] [릴리스]: r (근거: e)"),
+        toolUseLine(UPD, { id: 6, action: "confirm" }), toolUseLine(REC, { section: "task" }), commit)).toBe("");
+      // 지난 구간에 주입된 작업 기록 id의 재확인도 작업 기록으로 센다
+      stop = session();
+      expect(await stop(injectedLine("- (#10) [작업 기록·미검증] [릴리스: 배포]: r (근거: e)"), commit)).toContain("(B)");
+      expect(await stop(toolUseLine(UPD, { id: 10, action: "confirm" }), commit)).toBe("");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  60000
+);
 
 test(
   "stop-check: N턴째에 점검 강제, 구간 내 이 세션의 기록이 있으면 생략",
