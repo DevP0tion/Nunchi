@@ -173,7 +173,7 @@ if (block) {
   const ask: string[] = [];
   if (!state.calRec)
     ask.push(
-      `(A) 이번 구간에 예측과 실제가 어긋난 경우가 있었는가? (1) 과잉 대응 (2) 과소 대응 (3) 환경 특이사항 (4) 예측보다 좋았던 접근·사용자가 좋다고 한 방식(→ 권장·method) — ` +
+      `(A) 이번 구간에 에이전트의 판단이 실제 결과와 어긋난 경우가 있었는가? (1) 과잉 대응 (2) 과소 대응 (3) 환경 특이사항 (4) 판단보다 결과가 좋았던 접근·사용자가 좋다고 한 방식(→ 권장·method) — ` +
         `있었다면 nunchi_record(신규) 또는 nunchi_update(action: confirm 재확인 / '권장(강도)'을 따르다 사고 → reverse, '권장(방법)'이 틀렸으면 edit·remove).`
     );
   if (!state.taskRec)
