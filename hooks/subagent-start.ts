@@ -14,7 +14,7 @@ const docDir = () => resolveDocDir(projectDir, loadConfig(projectDir));
 const lines = [
   "[nunchi] 이 프로젝트는 작업 강도 보정 규약을 사용한다. 작업 강도 판단이 애매하면 nunchi_search(유의어 확장 쿼리)·nunchi_list 도구로 보정 항목을 조회한다.",
   // 동작 단위는 세션 — 기록은 메인 에이전트가 세션의 작업으로 남긴다
-  "기록(nunchi_record·nunchi_update)은 하지 않는다. 판단이 실제 결과와 어긋난 점·환경 특이사항·따른 보정 항목은 최종 보고에 적어 메인 에이전트가 기록하게 한다.",
+  "기록(nunchi_record·nunchi_update)은 하지 않는다. 한 작업(바꾼 파일·커밋)과 판단이 실제 결과와 어긋난 점·환경 특이사항·따른 보정 항목은 최종 보고에 적어 메인 에이전트가 기록하게 한다.",
 ];
 
 // 세션 id 줄·주제 블록은 합쳐서 2500자로 묶고 코어는 8000에서 그만큼 뺀다 (additionalContext 1만자 상한 보호)

@@ -179,7 +179,7 @@ var sessionId = String(input.session_id || "unknown").replace(/[^\w-]/g, "");
 var stateDir = join2(tmpdir(), "nunchi");
 var statePath = join2(stateDir, `${sessionId}.json`);
 var interval = () => ({ count: 0, edits: 0, commit: false, taskRec: false, calRec: false, injected: {}, updated: [] });
-var state = { ...interval(), offset: 0, taskIds: [], sub: {} };
+var state = { ...interval(), offset: 0, taskIds: [] };
 try {
   state = { ...state, ...JSON.parse(readFileSync2(statePath, "utf8")) };
 } catch {}
@@ -266,15 +266,8 @@ function readNew(path, from) {
     closeSync(fd);
   }
 }
-var transcript = String(input.transcript_path);
 try {
-  state.offset = readNew(transcript, state.offset);
-} catch {}
-try {
-  const dir = join2(transcript.replace(/\.jsonl$/, ""), "subagents");
-  for (const f of readdirSync(dir))
-    if (f.endsWith(".jsonl"))
-      state.sub[f] = readNew(join2(dir, f), state.sub[f] ?? 0);
+  state.offset = readNew(String(input.transcript_path), state.offset);
 } catch {}
 state.count += 1;
 var work = state.commit || state.edits >= EDIT_THRESHOLD;

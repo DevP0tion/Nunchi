@@ -46,12 +46,10 @@ interface State {
   // ── 세션 값 ──
   /** 주입·검색 결과로 본 작업 기록 id — 이 id의 update는 작업 기록으로 센다 (지난 구간에 주입된 것도) */
   taskIds: number[];
-  /** 서브에이전트 transcript 파일 → 읽은 위치 */
-  sub: Record<string, number>;
 }
 
 const interval = () => ({ count: 0, edits: 0, commit: false, taskRec: false, calRec: false, injected: {}, updated: [] });
-let state: State = { ...interval(), offset: 0, taskIds: [], sub: {} };
+let state: State = { ...interval(), offset: 0, taskIds: [] };
 try {
   state = { ...state, ...JSON.parse(readFileSync(statePath, "utf8")) };
 } catch {
@@ -146,18 +144,11 @@ function readNew(path: string, from: number): number {
 }
 
 // DB 전체의 마지막 기록 시각은 같은 DB를 쓰는 동시 세션의 기록까지 세므로 쓰지 않는다 — 이 세션의 transcript만 본다.
-const transcript = String(input.transcript_path);
+// 서브에이전트의 대화 기록(subagents/*.jsonl)은 읽지 않는다 — 서브에이전트가 한 작업은 최종 보고로 메인 에이전트에 전달되고, 기록은 메인 에이전트가 한다
 try {
-  state.offset = readNew(transcript, state.offset);
+  state.offset = readNew(String(input.transcript_path), state.offset);
 } catch {
   /* transcript 없음·읽기 실패 — 신호·기록 없음으로 본다 (턴 수 점검은 그대로 뜬다) */
-}
-// 서브에이전트의 편집·커밋·기록도 이 세션의 작업이다 (과거 편집의 약 31%) — <세션 id>/subagents/agent-*.jsonl
-try {
-  const dir = join(transcript.replace(/\.jsonl$/, ""), "subagents");
-  for (const f of readdirSync(dir)) if (f.endsWith(".jsonl")) state.sub[f] = readNew(join(dir, f), state.sub[f] ?? 0);
-} catch {
-  /* 서브에이전트를 쓰지 않은 세션 */
 }
 
 state.count += 1;
