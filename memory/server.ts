@@ -24,6 +24,7 @@ import {
   createMemoryStore,
   importLegacyDoc,
   renderMemoryDoc,
+  validKeywords,
   type NewMemoryEntry,
 } from "./store.ts";
 import { createTopicStore, sessionLabel, type SessionRow } from "./topics.ts";
@@ -258,10 +259,35 @@ if (import.meta.main) {
     const e = store.get(id);
     if (!e) return;
     const keywords = await generateKeywords(e.area, `${e.rule} / ${e.evidence}`);
-    if (keywords) {
+    // 형식 검사 — CLI가 낸 오류 문구("Failed to authenticate …")를 키워드로 저장하지 않는다
+    if (validKeywords(keywords)) {
       store.setKeywords(id, e.updated_at, keywords);
       console.log(`[${ts()}] enrich #${id} keywords: ${keywords}`);
-    }
+    } else if (keywords) console.error(`[${ts()}] enrich #${id} 형식 불일치로 버림: ${keywords.slice(0, 80)}`);
+  }
+
+  // 보강 예약 — 같은 항목이 짧은 간격으로 다시 바뀌면 마지막 내용으로 한 번만 보강한다 (추가 직후 교정이 흔하다).
+  // 서버가 그 전에 꺼지면 다음 기동의 키워드 복구가 채운다
+  const ENRICH_DEBOUNCE_MS = 5 * 60_000;
+  const enrichTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  const cancelEnrich = (id: number) => { clearTimeout(enrichTimers.get(id)); enrichTimers.delete(id); };
+  const scheduleEnrich = (id: number) => {
+    cancelEnrich(id);
+    enrichTimers.set(id, setTimeout(() => { enrichTimers.delete(id); void enrich(id); }, ENRICH_DEBOUNCE_MS));
+  };
+  /** 기록 모델이 낸 키워드 저장 (형식이 맞을 때만) — 저장했으면 보강 예약을 취소하고 true */
+  const submitKeywords = (id: number, keywords: unknown): boolean => {
+    const e = validKeywords(keywords) ? store.get(id) : null;
+    if (!e) return false;
+    store.setKeywords(id, e.updated_at, keywords as string);
+    cancelEnrich(id);
+    return true;
+  };
+  // 키워드 복구: 형식에 맞지 않는 키워드(보강 실패 문구 등)를 비우고, 비어 있는 항목을 하나씩 다시 보강한다
+  const missing = store.repairKeywords();
+  if (model && missing.length) {
+    console.log(`[nunchi] 키워드 복구: ${missing.length}건 재보강`);
+    void (async () => { for (const id of missing) await enrich(id); })();
   }
 
   /** 구 클라이언트 하위 호환: 섹션 구 이름 forgive → recommend (v0.13.5) */
@@ -291,8 +317,8 @@ if (import.meta.main) {
         } as NewMemoryEntry & { parent?: number });
         if (tid != null) topics.link(tid, [id]);
         changed();
-        // 관찰은 자동 회수 제외 대상 — 보강 비용을 쓰지 않는다 (승격 시 promote가 보강)
-        if (model && p.section !== "observe") void enrich(id);
+        // 기록 모델이 낸 키워드가 있으면 그대로 쓴다. 없을 때만 CLI 보강 — 관찰은 자동 회수 제외라 보강하지 않는다
+        if (!submitKeywords(id, p.keywords) && model && p.section !== "observe") scheduleEnrich(id);
         return { id };
       })(ack)
     );
@@ -308,7 +334,7 @@ if (import.meta.main) {
           } as NewMemoryEntry
         );
         changed();
-        if (model) void enrich(id);
+        if (model) scheduleEnrich(id);
         return { id };
       })(ack)
     );
@@ -338,7 +364,7 @@ if (import.meta.main) {
           if (p.evidence === undefined) throw new Error("reverse에는 evidence(새 사건 1줄)가 필요하다");
           const updated = store.reverse(id, String(p.evidence));
           // reverse는 evidence를 교체해 keywords가 비워지므로 edit 경로와 동일하게 재보강한다
-          if (updated && model) void enrich(id);
+          if (updated && model) scheduleEnrich(id);
           changed();
           return { updated };
         }
@@ -349,9 +375,12 @@ if (import.meta.main) {
         if (p.rule !== undefined) fields.rule = String(p.rule);
         if (p.evidence !== undefined) fields.evidence = String(p.evidence);
         if (p.confidence !== undefined) fields.confidence = Number(p.confidence);
+        // 키워드만 고치는 호출은 저널에 빈 edit를 남기지 않는다 (형식이 틀리면 updated: false)
+        if (p.keywords !== undefined && !Object.keys(fields).length) return { updated: submitKeywords(id, p.keywords) };
         const updated = store.update(id, fields);
-        if (updated && model && (fields.area ?? fields.rule ?? fields.evidence) !== undefined)
-          void enrich(id);
+        if (updated && !submitKeywords(id, p.keywords) && model &&
+            (fields.area ?? fields.rule ?? fields.evidence) !== undefined)
+          scheduleEnrich(id);
         changed();
         return { updated };
       })(ack)

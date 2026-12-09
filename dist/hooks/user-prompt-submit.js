@@ -4088,7 +4088,7 @@ var init_esm_debug3 = __esm(() => {
 var claude;
 var init_claude_provider = __esm(() => {
   claude = {
-    argv: (model) => ["claude", "-p", "--model", model],
+    argv: (model) => ["claude", "-p", "--model", model, "--safe-mode", "--no-session-persistence", "--tools", ""],
     output: "stdout"
   };
 });
@@ -4528,7 +4528,8 @@ if (/^\s*Another Claude session/.test(raw))
   process.exit(0);
 var pasted = [...raw.matchAll(/<pasted_content[^>]*>([\s\S]*?)<\/pasted_content[^>]*>/g)].map((m) => m[1]).join(`
 `);
-var prompt = (raw.replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1[^>]*>/g, " ").trim() || pasted).trim();
+var typed = (raw.replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1[^>]*>/g, " ").trim() || pasted).trim();
+var prompt = /^Background \(from the session that started this one\):/.test(typed) ? (typed.split(/\nTask:[ \t]*\n/)[1] ?? typed.replace(/^.*\n?/, "")).split(/\nShared notes folder for this group of sessions/)[0].trim() : typed;
 var sid = input.session_id;
 if (!prompt && !sid)
   process.exit(0);

@@ -4088,7 +4088,7 @@ var init_esm_debug3 = __esm(() => {
 var claude;
 var init_claude_provider = __esm(() => {
   claude = {
-    argv: (model) => ["claude", "-p", "--model", model],
+    argv: (model) => ["claude", "-p", "--model", model, "--safe-mode", "--no-session-persistence", "--tools", ""],
     output: "stdout"
   };
 });

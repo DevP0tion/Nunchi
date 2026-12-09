@@ -64,6 +64,14 @@ export interface NewMemoryEntry {
   kind?: MemoryKind | null;
 }
 
+/** 키워드 형식 검사 — 쉼표로 나뉜 짧은 낱말 3개 이상. 보강 CLI의 오류 문구 같은 문장을 걸러낸다
+ *  (문장이 keywords에 들어가면 trigram 검색에서 그 안의 모든 단어에 걸린다) */
+export function validKeywords(k: unknown): k is string {
+  if (typeof k !== "string" || k.length > 500) return false;
+  const items = k.split(",").map((s) => s.trim());
+  return items.length >= 3 && items.every((s) => s && s.length <= 40 && s.split(/\s+/).length <= 4);
+}
+
 /** 상시 주입 코어 기준: (punish OR recommend·method) AND confidence >= 3 (SKILL.md의 '높음') */
 export const CORE_CONFIDENCE = 3;
 
@@ -528,6 +536,15 @@ export function createMemoryStore(db: Database) {
     },
     setKeywords(id: number, updatedAt: string, keywords: string): void {
       keywordsStmt.run(keywords, id, updatedAt);
+    },
+    /** 형식에 맞지 않는 키워드를 비우고, 키워드가 없는 항목 id를 반환한다 (관찰 제외 — 보강 대상).
+     *  keywords는 파생 보강이라 저널·updated_at을 건드리지 않는다 */
+    repairKeywords(): number[] {
+      const rows = db.prepare(`SELECT id, keywords FROM memory WHERE section != 'observe'`).all() as
+        { id: number; keywords: string }[];
+      for (const r of rows)
+        if (r.keywords && !validKeywords(r.keywords)) db.run(`UPDATE memory SET keywords = '' WHERE id = ?`, [r.id]);
+      return rows.filter((r) => !validKeywords(r.keywords)).map((r) => r.id);
     },
     /** 다중 쿼리 OR-병합 검색. 쿼리는 공백 단위 단어로 나눠 각각 찾는다 (다단어 구문을
      *  통째로 매칭하면 거의 항상 0건). 단어는 한국어 끝 조사를 뗀 어간으로 찾는다.

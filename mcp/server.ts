@@ -53,6 +53,12 @@ const kind = z
   .describe("section: recommend일 때 필수로 고른다 — level=강도 권고(과잉이었음: 이 상황에선 이 수준으로 한다), method=방법 기록(예측보다 결과가 좋았던 접근·사용자가 좋다고 한 방식: 이렇게 한다)");
 const evidence = z.string().max(200).describe("YYYY-MM-DD 실제로 있었던 일 1줄 — 200자 이내");
 
+const keywords = z
+  .string()
+  .max(300)
+  .optional()
+  .describe("검색 키워드 — 원문에 없는 유의어·관련어·한/영 변형 3~10개를 쉼표로 구분. 내용(area·rule·evidence)을 새로 쓰거나 고칠 때 함께 낸다");
+
 const session_id = z
   .string()
   .optional()
@@ -71,6 +77,7 @@ server.registerTool(
       rule,
       evidence,
       kind: kind.optional(),
+      keywords,
       parent: z.number().int().optional()
         .describe("observe 기록 시 관련 기존 항목 id — 승격 계보의 canonical 부모 (선택)"),
       session_id,
@@ -98,6 +105,7 @@ server.registerTool(
       rule: rule.optional(),
       evidence: evidence.optional(),
       kind: kind.optional(),
+      keywords,
       confidence: z.number().int().min(1).optional(),
       sources: z.array(z.number().int()).optional().describe("promote 시 추가 근거 관찰 id들"),
       refs: z.array(z.number().int()).optional().describe("link 시 참조 항목 id들"),

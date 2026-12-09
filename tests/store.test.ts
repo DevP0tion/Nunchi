@@ -2,7 +2,7 @@
 // 보정 저장소 로직 검증 (소켓 계층 제외) — search.test.ts와 같은 패턴.
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { createMemoryStore, isCore, parseLegacyDoc, rebuildDerived, renderMemoryDoc, importLegacyDoc } from "../memory/store.ts";
+import { createMemoryStore, validKeywords, isCore, parseLegacyDoc, rebuildDerived, renderMemoryDoc, importLegacyDoc } from "../memory/store.ts";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -115,6 +115,23 @@ test("search: keywords 컬럼도 검색 대상", () => {
   const e = s.get(id)!;
   s.setKeywords(id, e.updated_at, "defensive, guard, 방어코드");
   expect(s.search(["defensive"], { limit: 5 }).map((r) => r.id)).toEqual([id]);
+});
+
+test("repairKeywords: 문장형 키워드는 비우고, 키워드 없는 항목 id를 돌려준다 (관찰 제외)", () => {
+  const s = makeStore();
+  const add = (section: "env" | "observe", kw: string) => {
+    const id = s.add({ section, area: "[a]", rule: "r", evidence: "e" });
+    s.setKeywords(id, s.get(id)!.updated_at, kw);
+    return id;
+  };
+  const bad = add("env", "Failed to authenticate: OAuth session expired and could not be refreshed");
+  const good = add("env", "defensive, guard, 방어코드");
+  const empty = add("env", "");
+  add("observe", "");
+  expect(validKeywords("키워드입니다, 다음과 같이 아주 길게 풀어 쓴 문장, c")).toBe(false);
+  expect(s.repairKeywords()).toEqual([bad, empty]);
+  expect(s.search(["session"], { limit: 5 })).toEqual([]); // 오류 문구로는 더 이상 걸리지 않는다
+  expect(s.search(["guard"], { limit: 5 }).map((r) => r.id)).toEqual([good]);
 });
 
 test("search: 다단어 쿼리는 단어로 나눠 찾고, 많이 걸린 항목이 먼저", () => {

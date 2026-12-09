@@ -137,6 +137,12 @@ test(
       expect(await run("Another Claude session sent a message: 일회성 스크립트 테스트 결과")).toBe("");
       // 붙여 넣은 자료만 있으면 그 내용으로 검색
       expect(await run(`<pasted_content id="ab12">${q}</pasted_content id="ab12">`)).toContain("일회성 스크립트");
+      // 다른 세션이 넘긴 인계 메시지 — 머리말·배경이 8토큰을 차지해도 Task 본문으로 검색, 노트 안내는 제외
+      const handoff = (task: string, notes: string) =>
+        ["Background (from the session that started this one):", "이 세션은 저장소 폴더를 다른 세션과 같이 쓴다. 커밋하지 않는다.",
+          "", "Task:", task, "", `Shared notes folder for this group of sessions: ${notes}`].join("\n");
+      expect(await run(handoff(q, "C:/notes"))).toContain("일회성 스크립트 테스트 생략 가능");
+      expect(await run(handoff("준비되면 알려 줘", "일회성 스크립트 테스트"))).toBe("");
     } finally {
       await mem.shutdown();
       await rmProject(dir);

@@ -84,10 +84,11 @@ export interface MemoryClient {
   /** 서버 프로젝트의 보정 문서 전문 (없으면 null). 구버전 서버는 timeout 에러 */
   doc(): Promise<string | null>;
   /** parent: 관찰(observe) 기록 시 승격 계보의 canonical 부모 항목 id */
-  add(e: NewMemoryEntry & { parent?: number; sessionId?: string }): Promise<number>;
+  /** keywords: 기록 모델이 낸 검색 키워드 (쉼표 구분) — 형식이 맞으면 서버가 CLI 보강 대신 쓴다 */
+  add(e: NewMemoryEntry & { parent?: number; sessionId?: string; keywords?: string }): Promise<number>;
   update(
     id: number,
-    fields: Partial<NewMemoryEntry> & { confirm?: boolean; reverse?: boolean; sessionId?: string }
+    fields: Partial<NewMemoryEntry> & { confirm?: boolean; reverse?: boolean; sessionId?: string; keywords?: string }
   ): Promise<boolean>;
   remove(id: number): Promise<boolean>;
   /** 관찰들 → 보정 항목 승격 (출처 계보 보존) */

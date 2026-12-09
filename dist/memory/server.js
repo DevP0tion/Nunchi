@@ -16799,7 +16799,7 @@ var init_config = __esm(() => {
 var claude;
 var init_claude_provider = __esm(() => {
   claude = {
-    argv: (model) => ["claude", "-p", "--model", model],
+    argv: (model) => ["claude", "-p", "--model", model, "--safe-mode", "--no-session-persistence", "--tools", ""],
     output: "stdout"
   };
 });
@@ -17089,6 +17089,12 @@ function normalizePayload(p) {
   if (p.section !== "forgive")
     return p;
   return { ...p, section: "recommend", kind: p.kind ?? "level" };
+}
+function validKeywords(k) {
+  if (typeof k !== "string" || k.length > 500)
+    return false;
+  const items = k.split(",").map((s) => s.trim());
+  return items.length >= 3 && items.every((s) => s && s.length <= 40 && s.split(/\s+/).length <= 4);
 }
 var CORE_CONFIDENCE = 3;
 function isCore(e) {
@@ -17440,6 +17446,13 @@ function createMemoryStore(db) {
     },
     setKeywords(id, updatedAt, keywords) {
       keywordsStmt.run(keywords, id, updatedAt);
+    },
+    repairKeywords() {
+      const rows = db.prepare(`SELECT id, keywords FROM memory WHERE section != 'observe'`).all();
+      for (const r of rows)
+        if (r.keywords && !validKeywords(r.keywords))
+          db.run(`UPDATE memory SET keywords = '' WHERE id = ?`, [r.id]);
+      return rows.filter((r) => !validKeywords(r.keywords)).map((r) => r.id);
     },
     search(queries, opts = {}) {
       const limit = opts.limit ?? 3;
@@ -17909,10 +17922,40 @@ if (import.meta.main) {
       if (!e)
         return;
       const keywords = await generateKeywords(e.area, `${e.rule} / ${e.evidence}`);
-      if (keywords) {
+      if (validKeywords(keywords)) {
         store.setKeywords(id, e.updated_at, keywords);
         console.log(`[${ts()}] enrich #${id} keywords: ${keywords}`);
-      }
+      } else if (keywords)
+        console.error(`[${ts()}] enrich #${id} \uD615\uC2DD \uBD88\uC77C\uCE58\uB85C \uBC84\uB9BC: ${keywords.slice(0, 80)}`);
+    }
+    const ENRICH_DEBOUNCE_MS = 5 * 60000;
+    const enrichTimers = new Map;
+    const cancelEnrich = (id) => {
+      clearTimeout(enrichTimers.get(id));
+      enrichTimers.delete(id);
+    };
+    const scheduleEnrich = (id) => {
+      cancelEnrich(id);
+      enrichTimers.set(id, setTimeout(() => {
+        enrichTimers.delete(id);
+        enrich(id);
+      }, ENRICH_DEBOUNCE_MS));
+    };
+    const submitKeywords = (id, keywords) => {
+      const e = validKeywords(keywords) ? store.get(id) : null;
+      if (!e)
+        return false;
+      store.setKeywords(id, e.updated_at, keywords);
+      cancelEnrich(id);
+      return true;
+    };
+    const missing = store.repairKeywords();
+    if (model && missing.length) {
+      console.log(`[nunchi] \uD0A4\uC6CC\uB4DC \uBCF5\uAD6C: ${missing.length}\uAC74 \uC7AC\uBCF4\uAC15`);
+      (async () => {
+        for (const id of missing)
+          await enrich(id);
+      })();
     }
     const sec = (s) => s === "forgive" ? "recommend" : s;
     const kindOf = (k) => k === "level" || k === "method" ? k : undefined;
@@ -17933,8 +17976,8 @@ if (import.meta.main) {
         if (tid != null)
           topics.link(tid, [id]);
         changed();
-        if (model && p.section !== "observe")
-          enrich(id);
+        if (!submitKeywords(id, p.keywords) && model && p.section !== "observe")
+          scheduleEnrich(id);
         return { id };
       })(ack));
       socket.on("mem:promote", (p, ack) => handle(`mem:promote [${p.area}]`, () => {
@@ -17948,7 +17991,7 @@ if (import.meta.main) {
         });
         changed();
         if (model)
-          enrich(id);
+          scheduleEnrich(id);
         return { id };
       })(ack));
       socket.on("mem:tree", (p, ack) => handle(`mem:tree #${p.id}`, () => ({ tree: store.tree(Number(p.id)) }))(ack));
@@ -17974,7 +18017,7 @@ if (import.meta.main) {
             throw new Error("reverse\uC5D0\uB294 evidence(\uC0C8 \uC0AC\uAC74 1\uC904)\uAC00 \uD544\uC694\uD558\uB2E4");
           const updated = store.reverse(id, String(p.evidence));
           if (updated && model)
-            enrich(id);
+            scheduleEnrich(id);
           changed();
           return { updated };
         }
@@ -17991,9 +18034,11 @@ if (import.meta.main) {
           fields.evidence = String(p.evidence);
         if (p.confidence !== undefined)
           fields.confidence = Number(p.confidence);
+        if (p.keywords !== undefined && !Object.keys(fields).length)
+          return { updated: submitKeywords(id, p.keywords) };
         const updated = store.update(id, fields);
-        if (updated && model && (fields.area ?? fields.rule ?? fields.evidence) !== undefined)
-          enrich(id);
+        if (updated && !submitKeywords(id, p.keywords) && model && (fields.area ?? fields.rule ?? fields.evidence) !== undefined)
+          scheduleEnrich(id);
         changed();
         return { updated };
       })(ack));

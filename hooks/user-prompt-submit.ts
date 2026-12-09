@@ -17,7 +17,12 @@ if (/^\s*Another Claude session/.test(raw)) process.exit(0);
 // 직접 친 글이 하나도 없을 때만 붙여 넣은 자료로 검색한다
 const pasted = [...raw.matchAll(/<pasted_content[^>]*>([\s\S]*?)<\/pasted_content[^>]*>/g)]
   .map((m) => m[1]).join("\n");
-const prompt = (raw.replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1[^>]*>/g, " ").trim() || pasted).trim();
+const typed = (raw.replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1[^>]*>/g, " ").trim() || pasted).trim();
+// 다른 세션이 넘긴 인계 메시지("Background (…): 배경 / Task: 지시 / Shared notes folder …") — 머리말·배경·노트 안내는
+// 지시가 아니라서 Task 본문으로만 검색한다. Task 줄이 없으면 머리말 줄만 뗀다
+const prompt = /^Background \(from the session that started this one\):/.test(typed)
+  ? (typed.split(/\nTask:[ \t]*\n/)[1] ?? typed.replace(/^.*\n?/, "")).split(/\nShared notes folder for this group of sessions/)[0].trim()
+  : typed;
 const sid = input.session_id;
 // 세션 id가 없으면 기존 동작 — 검색할 글이 없으면 통과. 있으면 등록·변경 전달은 글이 없어도 한다
 if (!prompt && !sid) process.exit(0);

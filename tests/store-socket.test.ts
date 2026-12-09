@@ -118,9 +118,16 @@ test(
       const env = await mem.add({ section: "env", area: "[윈도우: 인코딩]", rule: "BOM 주의", evidence: "2026-07-24 e" });
       expect(await mem.link(id, [env])).toBe(true);
       expect((await mem.tree(id))!.refs.map((e) => e.id)).toEqual([env]);
+      // 기록 모델이 낸 키워드: 추가·수정 때 저장하고, 키워드만 고치면 저널에 남지 않는다. 문장은 버린다
+      const hit = async (q: string) => (await mem.search([q])).map((e) => e.id);
+      const k1 = await mem.add({ section: "env", area: "[a]", rule: "r", evidence: "e", keywords: "alphaword, beta, gamma" });
+      expect(await hit("alphaword")).toEqual([k1]);
+      expect(await mem.update(k1, { keywords: "deltaword, epsilon, zeta" })).toBe(true);
+      expect(await mem.update(k1, { keywords: "이것은 키워드가 아니라 문장이다" })).toBe(false);
+      expect([await hit("alphaword"), await hit("deltaword")]).toEqual([[], [k1]]);
       const ex = await mem.exportEvents();
-      expect(ex.count).toBe(5); // observe×2 + promote + add + link
-      expect(ex.jsonl.split("\n").length).toBe(5);
+      expect(ex.count).toBe(6); // observe×2 + promote + add + link + add(키워드)
+      expect(ex.jsonl.split("\n").length).toBe(6);
       // 잘못된 promote는 소켓 에러로 전달
       await expect(mem.promote([o1], { section: "punish", area: "[x]", rule: "r", evidence: "e" })).rejects.toThrow();
     } finally {

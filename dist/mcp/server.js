@@ -10647,7 +10647,7 @@ var init_config = __esm(() => {
 var claude;
 var init_claude_provider = __esm(() => {
   claude = {
-    argv: (model) => ["claude", "-p", "--model", model],
+    argv: (model) => ["claude", "-p", "--model", model, "--safe-mode", "--no-session-persistence", "--tools", ""],
     output: "stdout"
   };
 });
@@ -23713,6 +23713,7 @@ var area = stringType().max(100).describe('"[\uC601\uC5ED: \uC9E7\uC740 \uC0C1\u
 var rule = stringType().max(500).describe("\uBB34\uC5C7\uC744 \uD55C\uB2E4 / \uC774 \uC218\uC900\uC73C\uB85C \uD55C\uB2E4 \u2014 500\uC790 \uC774\uB0B4");
 var kind = enumType(["level", "method"]).describe("section: recommend\uC77C \uB54C \uD544\uC218\uB85C \uACE0\uB978\uB2E4 \u2014 level=\uAC15\uB3C4 \uAD8C\uACE0(\uACFC\uC789\uC774\uC5C8\uC74C: \uC774 \uC0C1\uD669\uC5D0\uC120 \uC774 \uC218\uC900\uC73C\uB85C \uD55C\uB2E4), method=\uBC29\uBC95 \uAE30\uB85D(\uC608\uCE21\uBCF4\uB2E4 \uACB0\uACFC\uAC00 \uC88B\uC558\uB358 \uC811\uADFC\xB7\uC0AC\uC6A9\uC790\uAC00 \uC88B\uB2E4\uACE0 \uD55C \uBC29\uC2DD: \uC774\uB807\uAC8C \uD55C\uB2E4)");
 var evidence = stringType().max(200).describe("YYYY-MM-DD \uC2E4\uC81C\uB85C \uC788\uC5C8\uB358 \uC77C 1\uC904 \u2014 200\uC790 \uC774\uB0B4");
+var keywords = stringType().max(300).optional().describe("\uAC80\uC0C9 \uD0A4\uC6CC\uB4DC \u2014 \uC6D0\uBB38\uC5D0 \uC5C6\uB294 \uC720\uC758\uC5B4\xB7\uAD00\uB828\uC5B4\xB7\uD55C/\uC601 \uBCC0\uD615 3~10\uAC1C\uB97C \uC27C\uD45C\uB85C \uAD6C\uBD84. \uB0B4\uC6A9(area\xB7rule\xB7evidence)\uC744 \uC0C8\uB85C \uC4F0\uAC70\uB098 \uACE0\uCE60 \uB54C \uD568\uAED8 \uB0B8\uB2E4");
 var session_id = stringType().optional().describe("SessionStart\uAC00 \uC8FC\uC785\uD55C \uC774 \uC138\uC158 id \u2014 \uC8FC\uC81C \uC790\uB3D9 \uC18C\uC18D\xB7\uC8FC\uC81C \uC2E0\uB8B0\uB3C4\xB7\uC8FC\uC81C \uC6B0\uC120 \uAC80\uC0C9\uC5D0 \uC4F0\uC778\uB2E4");
 var server = new McpServer({ name: "nunchi", version: VERSION });
 server.registerTool("nunchi_record", {
@@ -23723,6 +23724,7 @@ server.registerTool("nunchi_record", {
     rule,
     evidence,
     kind: kind.optional(),
+    keywords,
     parent: numberType().int().optional().describe("observe \uAE30\uB85D \uC2DC \uAD00\uB828 \uAE30\uC874 \uD56D\uBAA9 id \u2014 \uC2B9\uACA9 \uACC4\uBCF4\uC758 canonical \uBD80\uBAA8 (\uC120\uD0DD)"),
     session_id
   }
@@ -23743,6 +23745,7 @@ server.registerTool("nunchi_update", {
     rule: rule.optional(),
     evidence: evidence.optional(),
     kind: kind.optional(),
+    keywords,
     confidence: numberType().int().min(1).optional(),
     sources: arrayType(numberType().int()).optional().describe("promote \uC2DC \uCD94\uAC00 \uADFC\uAC70 \uAD00\uCC30 id\uB4E4"),
     refs: arrayType(numberType().int()).optional().describe("link \uC2DC \uCC38\uC870 \uD56D\uBAA9 id\uB4E4"),
