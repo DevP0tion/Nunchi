@@ -10,7 +10,7 @@ import { applyTopicSchema } from "./topics.ts";
 import { promptTokens, stem } from "./tokens.ts";
 
 export type MemorySection = "punish" | "recommend" | "env" | "task" | "observe";
-/** 권장 항목의 종류 — level=강도 권고(과잉이었음), method=방법 기록(예측보다 좋았음·사용자가 좋다고 함) */
+/** 권장 항목의 종류 — level=강도 권고(과잉이었음), method=방법 기록(판단보다 결과가 좋았음·사용자가 좋다고 함) */
 export type MemoryKind = "level" | "method";
 
 /** kind 정합성 규칙: recommend만 kind를 가지며, 없으면 level */

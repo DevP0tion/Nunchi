@@ -10,9 +10,9 @@
 import { closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { hookProjectDir, readStdinJson } from "./config.ts";
+import { hookProjectDir, loadConfig, readStdinJson } from "./config.ts";
 
-hookProjectDir(); // Claude Code 밖(다른 harness)이면 점검하지 않고 종료
+const projectDir = hookProjectDir(); // Claude Code 밖(다른 harness)이면 점검하지 않고 종료
 
 const CHECK_EVERY = Math.max(
   2,
@@ -20,6 +20,10 @@ const CHECK_EVERY = Math.max(
 );
 // 커밋 없이 끝나는 작업을 잡는 기준. 편집마다 점검하면 연속된 작은 수정 턴마다 뜬다 (과거 기록 재생으로 정한 값)
 const EDIT_THRESHOLD = 10;
+// 서브에이전트에 이만큼 맡기면 편집 10회와 같게 본다 (.claude/nunchi.json의 check-agent-calls, 기본 4, 0이면 보지 않는다).
+// 맡길 때마다 점검하면 계획을 나눠 맡기는 세션에서 몇 분마다 뜬다 (과거 기록 재생: 23회 → 45회, 기본값으로 27회)
+const AGENT_CALLS = loadConfig(projectDir)["check-agent-calls"];
+const AGENT_EDITS = AGENT_CALLS ? EDIT_THRESHOLD / AGENT_CALLS : 0;
 const STATE_TTL_MS = 7 * 86400_000;
 
 const input = await readStdinJson();
@@ -35,6 +39,8 @@ interface State {
   // ── 구간 값: 점검이 뜨거나 구간이 닫히면 비운다 ──
   edits: number;
   commit: boolean;
+  /** 서브에이전트에 작업을 맡긴 횟수 (조사 전용 종류 제외) */
+  agents: number;
   /** 작업 기록(task) 신규·갱신이 있었다 */
   taskRec: boolean;
   /** 그 밖의 기록·갱신(벌주는 것·권장·환경·관찰)이 있었다 */
@@ -48,7 +54,7 @@ interface State {
   taskIds: number[];
 }
 
-const interval = () => ({ count: 0, edits: 0, commit: false, taskRec: false, calRec: false, injected: {}, updated: [] });
+const interval = () => ({ count: 0, edits: 0, commit: false, agents: 0, taskRec: false, calRec: false, injected: {}, updated: [] });
 let state: State = { ...interval(), offset: 0, taskIds: [] };
 try {
   state = { ...state, ...JSON.parse(readFileSync(statePath, "utf8")) };
@@ -112,6 +118,8 @@ function scan(text: string): void {
       // git의 하위 명령이 commit·push일 때만 (git log --grep commit 같은 인자는 세지 않는다)
       else if (/^(Bash|PowerShell)$/.test(name) && /\bgit\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit|push)\b/.test(String(inp.command ?? "")))
         state.commit = true;
+      // 서브에이전트의 대화 기록은 읽지 않는다 — 맡긴 것 자체를 작업으로 본다. 파일을 읽기만 하는 내장 종류는 뺀다
+      else if (/^(Agent|Task)$/.test(name) && !/^(Explore|Plan|claude-code-guide|web-fetch)$/.test(String(inp.subagent_type ?? ""))) state.agents++;
       else if (/nunchi_record$/.test(name)) {
         if (inp.section === "task") state.taskRec = true;
         else state.calRec = true;
@@ -153,14 +161,14 @@ try {
 
 state.count += 1;
 
-const work = state.commit || state.edits >= EDIT_THRESHOLD;
+const work = state.commit || state.edits + state.agents * AGENT_EDITS >= EDIT_THRESHOLD;
 const pending = Object.keys(state.injected).filter((id) => !state.updated.includes(+id));
 const periodic = state.count >= CHECK_EVERY;
 const block = (work && (!state.taskRec || pending.length > 0)) || (periodic && !state.taskRec && !state.calRec);
 
 let reason = "";
 if (block) {
-  const trigger = state.commit ? "커밋·푸시 뒤" : work ? `편집 ${state.edits}회` : `${CHECK_EVERY}턴`;
+  const trigger = state.commit ? "커밋·푸시 뒤" : work ? `편집 ${state.edits}회` + (state.agents ? `·서브에이전트 ${state.agents}회` : "") : `${CHECK_EVERY}턴`;
   const ask: string[] = [];
   if (!state.calRec)
     ask.push(

@@ -40,9 +40,12 @@ export interface NunchiConfig {
   /** ponytail(고정 강도 정책) 활성 시 보정 DB와 충돌하면 어느 쪽을 우선할지.
    *  null = 미결정 — SessionStart가 첫 충돌 시 사용자에게 질문하라는 지시를 주입한다 */
   "policy-priority": "nunchi" | "ponytail" | null;
+  /** 종료 점검: 서브에이전트에 작업을 이만큼 맡기면 편집 10회와 같게 보고 점검한다. 0 = 서브에이전트 호출을 작업으로 보지 않는다 */
+  "check-agent-calls": number;
 }
 
 export const DEFAULTS: NunchiConfig = {
+  "check-agent-calls": 4,
   "auto-start": true,
   path: ".claude/nunchi",
   port: null,
@@ -136,6 +139,10 @@ export function loadConfig(projectDir: string): NunchiConfig {
         ? merged["external-address"].trim()
         : null,
     "policy-priority": normalizePriority(merged["policy-priority"]),
+    "check-agent-calls":
+      Number.isInteger(merged["check-agent-calls"]) && (merged["check-agent-calls"] as number) >= 0
+        ? (merged["check-agent-calls"] as number)
+        : DEFAULTS["check-agent-calls"],
   };
 }
 

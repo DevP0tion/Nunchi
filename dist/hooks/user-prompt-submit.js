@@ -112,7 +112,8 @@ function loadConfig(projectDir) {
     path: typeof merged.path === "string" && merged.path.trim() ? merged.path.trim() : DEFAULTS.path,
     port: Number.isFinite(merged.port) ? merged.port : null,
     "external-address": typeof merged["external-address"] === "string" && merged["external-address"].trim() ? merged["external-address"].trim() : null,
-    "policy-priority": normalizePriority(merged["policy-priority"])
+    "policy-priority": normalizePriority(merged["policy-priority"]),
+    "check-agent-calls": Number.isInteger(merged["check-agent-calls"]) && merged["check-agent-calls"] >= 0 ? merged["check-agent-calls"] : DEFAULTS["check-agent-calls"]
   };
 }
 function normalizePriority(v) {
@@ -151,6 +152,7 @@ var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.14.0", DEFAULTS, DOC_FILENAME = "c
 var init_config = __esm(() => {
   PLUGIN_ROOT = fileURLToPath(new URL(BUNDLED ? "../../" : "../", import.meta.url));
   DEFAULTS = {
+    "check-agent-calls": 4,
     "auto-start": true,
     path: ".claude/nunchi",
     port: null,

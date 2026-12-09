@@ -310,6 +310,20 @@ test(
       stop = session();
       expect(await stop(toolUseLine("Edit").repeat(9))).toBe("");
       expect(await stop(toolUseLine("Write"))).toContain("편집 10회");
+      // 서브에이전트에 4번 맡기면 편집 10회와 같다 — 3번까지 통과, 4번째에 점검. 조사 전용 종류는 세지 않는다
+      stop = session();
+      const agent = toolUseLine("Agent", { subagent_type: "general-purpose" });
+      expect(await stop(agent.repeat(3), toolUseLine("Agent", { subagent_type: "Explore" }))).toBe("");
+      expect(await stop(agent)).toContain("편집 0회·서브에이전트 4회");
+      // 기준은 프로젝트 .claude/nunchi.json의 check-agent-calls — 0이면 서브에이전트 호출을 작업으로 보지 않는다
+      mkdirSync(join(dir, ".claude"), { recursive: true });
+      writeFileSync(join(dir, ".claude", "nunchi.json"), JSON.stringify({ "check-agent-calls": 1 }));
+      stop = session();
+      expect(await stop(agent)).toContain("서브에이전트 1회");
+      writeFileSync(join(dir, ".claude", "nunchi.json"), JSON.stringify({ "check-agent-calls": 0 }));
+      stop = session();
+      expect(await stop(agent.repeat(9))).toBe("");
+      rmSync(join(dir, ".claude"), { recursive: true });
       // 주입된 보정 항목은 지목해서 묻는다 — 작업 기록이 있어도 따로 판정
       stop = session();
       const r5 = await stop(injectedLine("- (#6) [벌주는 것·신뢰도1] [릴리스]: r (근거: e)\n- [주제] (#12) [환경 특이사항·신뢰도2] [git]: r (근거: e)"),

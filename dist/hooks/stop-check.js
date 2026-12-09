@@ -112,7 +112,8 @@ function loadConfig(projectDir) {
     path: typeof merged.path === "string" && merged.path.trim() ? merged.path.trim() : DEFAULTS.path,
     port: Number.isFinite(merged.port) ? merged.port : null,
     "external-address": typeof merged["external-address"] === "string" && merged["external-address"].trim() ? merged["external-address"].trim() : null,
-    "policy-priority": normalizePriority(merged["policy-priority"])
+    "policy-priority": normalizePriority(merged["policy-priority"]),
+    "check-agent-calls": Number.isInteger(merged["check-agent-calls"]) && merged["check-agent-calls"] >= 0 ? merged["check-agent-calls"] : DEFAULTS["check-agent-calls"]
   };
 }
 function normalizePriority(v) {
@@ -151,6 +152,7 @@ var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.14.0", DEFAULTS, DOC_FILENAME = "c
 var init_config = __esm(() => {
   PLUGIN_ROOT = fileURLToPath(new URL(BUNDLED ? "../../" : "../", import.meta.url));
   DEFAULTS = {
+    "check-agent-calls": 4,
     "auto-start": true,
     path: ".claude/nunchi",
     port: null,
@@ -170,15 +172,17 @@ init_config();
 import { closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync as readFileSync2, readSync, rmSync, statSync, writeFileSync } from "fs";
 import { join as join2 } from "path";
 import { tmpdir } from "os";
-hookProjectDir();
+var projectDir = hookProjectDir();
 var CHECK_EVERY = Math.max(2, parseInt(process.env.NUNCHI_CHECK_EVERY || "10", 10) || 10);
 var EDIT_THRESHOLD = 10;
+var AGENT_CALLS = loadConfig(projectDir)["check-agent-calls"];
+var AGENT_EDITS = AGENT_CALLS ? EDIT_THRESHOLD / AGENT_CALLS : 0;
 var STATE_TTL_MS = 7 * 86400000;
 var input = await readStdinJson();
 var sessionId = String(input.session_id || "unknown").replace(/[^\w-]/g, "");
 var stateDir = join2(tmpdir(), "nunchi");
 var statePath = join2(stateDir, `${sessionId}.json`);
-var interval = () => ({ count: 0, edits: 0, commit: false, taskRec: false, calRec: false, injected: {}, updated: [] });
+var interval = () => ({ count: 0, edits: 0, commit: false, agents: 0, taskRec: false, calRec: false, injected: {}, updated: [] });
 var state = { ...interval(), offset: 0, taskIds: [] };
 try {
   state = { ...state, ...JSON.parse(readFileSync2(statePath, "utf8")) };
@@ -234,6 +238,8 @@ function scan(text) {
         state.edits++;
       else if (/^(Bash|PowerShell)$/.test(name) && /\bgit\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit|push)\b/.test(String(inp.command ?? "")))
         state.commit = true;
+      else if (/^(Agent|Task)$/.test(name) && !/^(Explore|Plan|claude-code-guide|web-fetch)$/.test(String(inp.subagent_type ?? "")))
+        state.agents++;
       else if (/nunchi_record$/.test(name)) {
         if (inp.section === "task")
           state.taskRec = true;
@@ -270,13 +276,13 @@ try {
   state.offset = readNew(String(input.transcript_path), state.offset);
 } catch {}
 state.count += 1;
-var work = state.commit || state.edits >= EDIT_THRESHOLD;
+var work = state.commit || state.edits + state.agents * AGENT_EDITS >= EDIT_THRESHOLD;
 var pending = Object.keys(state.injected).filter((id) => !state.updated.includes(+id));
 var periodic = state.count >= CHECK_EVERY;
 var block = work && (!state.taskRec || pending.length > 0) || periodic && !state.taskRec && !state.calRec;
 var reason = "";
 if (block) {
-  const trigger = state.commit ? "\uCEE4\uBC0B\xB7\uD478\uC2DC \uB4A4" : work ? `\uD3B8\uC9D1 ${state.edits}\uD68C` : `${CHECK_EVERY}\uD134`;
+  const trigger = state.commit ? "\uCEE4\uBC0B\xB7\uD478\uC2DC \uB4A4" : work ? `\uD3B8\uC9D1 ${state.edits}\uD68C` + (state.agents ? `\xB7\uC11C\uBE0C\uC5D0\uC774\uC804\uD2B8 ${state.agents}\uD68C` : "") : `${CHECK_EVERY}\uD134`;
   const ask = [];
   if (!state.calRec)
     ask.push(`(A) \uC774\uBC88 \uAD6C\uAC04\uC5D0 \uC5D0\uC774\uC804\uD2B8\uC758 \uD310\uB2E8\uC774 \uC2E4\uC81C \uACB0\uACFC\uC640 \uC5B4\uAE0B\uB09C \uACBD\uC6B0\uAC00 \uC788\uC5C8\uB294\uAC00? (1) \uACFC\uC789 \uB300\uC751 (2) \uACFC\uC18C \uB300\uC751 (3) \uD658\uACBD \uD2B9\uC774\uC0AC\uD56D (4) \uD310\uB2E8\uBCF4\uB2E4 \uACB0\uACFC\uAC00 \uC88B\uC558\uB358 \uC811\uADFC\xB7\uC0AC\uC6A9\uC790\uAC00 \uC88B\uB2E4\uACE0 \uD55C \uBC29\uC2DD(\u2192 \uAD8C\uC7A5\xB7method) \u2014 ` + `\uC788\uC5C8\uB2E4\uBA74 nunchi_record(\uC2E0\uADDC) \uB610\uB294 nunchi_update(action: confirm \uC7AC\uD655\uC778 / '\uAD8C\uC7A5(\uAC15\uB3C4)'\uC744 \uB530\uB974\uB2E4 \uC0AC\uACE0 \u2192 reverse, '\uAD8C\uC7A5(\uBC29\uBC95)'\uC774 \uD2C0\uB838\uC73C\uBA74 edit\xB7remove).`);

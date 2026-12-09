@@ -74,7 +74,7 @@ const lines = [
   "작업 강도(검증 깊이, 테스트 여부, 리서치 범위, 리팩토링 범위) 판단 시: 자동 주입된 항목으로 부족하면 nunchi_search(유의어·한/영 확장 쿼리 2-5개), 그래도 애매하거나 판단이 중요하면 nunchi_list로 전량을 읽고 직접 선별한다.",
   "에이전트의 판단이 실제 결과와 어긋나면(과잉/과소/환경 특이사항/판단보다 결과가 좋았음) 또는 사용자가 작업 방식을 좋다고 하면 nunchi_record로 기록한다. 서브에이전트는 기록하지 않으므로, 서브에이전트가 보고한 어긋남·환경 특이사항도 메인 에이전트가 기록한다. 기존 항목 재확인은 nunchi_update(action: confirm), '권장(강도)'을 따르다 사고가 나면 nunchi_update(action: reverse)로 즉시 반전하고, '권장(방법)'이 틀렸으면 edit·remove로 고친다.",
   "작업 기록 규약: 완결된 작업(산출물이 남는 요청 단위)을 마무리하면 nunchi_search로 유사 task 항목을 찾아 — 절차가 어긋났으면 nunchi_update(edit)로 교정, 그대로 유효했으면 nunchi_update(confirm), 없으면 nunchi_record(section: task)로 신규 기록한다.",
-  "관찰 레인: 확신이 없는 예측 어긋남 의심은 nunchi_record(section: observe)로 가볍게 남긴다 (자동 회수 제외). 같은 신호가 반복 확인되면 nunchi_update(action: promote, id: 대표 관찰, sources: 추가 관찰)로 보정 항목으로 승격한다 — 출처가 계보로 보존된다.",
+  "관찰 레인: 확신이 없는 판단 어긋남 의심은 nunchi_record(section: observe)로 가볍게 남긴다 (자동 회수 제외). 같은 신호가 반복 확인되면 nunchi_update(action: promote, id: 대표 관찰, sources: 추가 관찰)로 보정 항목으로 승격한다 — 출처가 계보로 보존된다.",
 ];
 // additionalContext는 1만자를 넘으면 파일로 빠진다 — 주제 관련 추가분(세션 id 줄·주제 목록·주제 블록)은
 // 합쳐서 TOPIC_BUDGET으로 묶고, 코어는 8000에서 추가분을 뺀 만큼만 싣는다 (규약·SKILL·ponytail 줄 생존)
