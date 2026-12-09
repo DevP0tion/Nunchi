@@ -4507,6 +4507,24 @@ function writeDelivered(docDir, sid, agentId, rev) {
   if (name)
     writeAtomic(join2(sessionsDir(docDir), name), String(rev));
 }
+function readInjected(docDir, sid) {
+  if (!SAFE_ID.test(sid))
+    return {};
+  try {
+    const m = JSON.parse(readFileSync2(join2(sessionsDir(docDir), `${sid}.injected`), "utf8"));
+    return m && typeof m === "object" ? m : {};
+  } catch {
+    return {};
+  }
+}
+function writeInjected(docDir, sid, m) {
+  if (SAFE_ID.test(sid))
+    writeAtomic(join2(sessionsDir(docDir), `${sid}.injected`), JSON.stringify(m));
+}
+function clearInjected(docDir, sid) {
+  if (SAFE_ID.test(sid))
+    rmSync(join2(sessionsDir(docDir), `${sid}.injected`), { force: true });
+}
 function removeSessionFiles(docDir, sid) {
   if (!SAFE_ID.test(sid))
     return;
@@ -4528,6 +4546,11 @@ var input = await readStdinJson();
 var sid = input.session_id;
 var cfg = loadConfig(projectDir);
 var docDir = resolveDocDir(projectDir, cfg);
+if (sid && (input.source === "compact" || input.source === "clear")) {
+  try {
+    clearInjected(docDir, String(sid));
+  } catch {}
+}
 try {
   mkdirSync3(docDir, { recursive: true });
 } catch {}

@@ -137,12 +137,13 @@ test(
       expect(await run("Another Claude session sent a message: 일회성 스크립트 테스트 결과")).toBe("");
       // 붙여 넣은 자료만 있으면 그 내용으로 검색
       expect(await run(`<pasted_content id="ab12">${q}</pasted_content id="ab12">`)).toContain("일회성 스크립트");
-      // 다른 세션이 넘긴 인계 메시지 — 머리말·배경이 8토큰을 차지해도 Task 본문으로 검색, 노트 안내는 제외
-      const handoff = (task: string, notes: string) =>
-        ["Background (from the session that started this one):", "이 세션은 저장소 폴더를 다른 세션과 같이 쓴다. 커밋하지 않는다.",
+      // 다른 세션이 넘긴 인계 메시지 — 머리말 줄·Task 표지·노트 안내를 떼고 배경과 지시로 검색
+      const handoff = (background: string, task: string, notes: string) =>
+        ["Background (from the session that started this one):", background,
           "", "Task:", task, "", `Shared notes folder for this group of sessions: ${notes}`].join("\n");
-      expect(await run(handoff(q, "C:/notes"))).toContain("일회성 스크립트 테스트 생략 가능");
-      expect(await run(handoff("준비되면 알려 줘", "일회성 스크립트 테스트"))).toBe("");
+      expect(await run(handoff("일회성 스크립트 테스트를 이어받는다", "준비되면 알려 줘", "C:/notes"))).toContain("일회성 스크립트 테스트 생략 가능");
+      expect(await run(handoff("저장소 폴더를 같이 쓴다", q, "C:/notes"))).toContain("일회성 스크립트 테스트 생략 가능");
+      expect(await run(handoff("저장소 폴더를 같이 쓴다", "준비되면 알려 줘", "일회성 스크립트 테스트"))).toBe("");
     } finally {
       await mem.shutdown();
       await rmProject(dir);
@@ -179,8 +180,11 @@ test(
     const { dir, mem } = await seeded(); // punish 코어 + recommend 저신뢰
     try {
       await mem.add({ section: "task", area: "[리팩토링: 스토어]", rule: "접근: 테스트 먼저", evidence: "2026-07-09 완료" });
-      // "테스트" → recommend(테스트 생략) + task(테스트 먼저) 둘 다 매칭
-      const both = await runHook("user-prompt-submit.ts", dir, { prompt: "테스트 접근을 어떻게 잡을까" });
+      // 작업 기록은 area(작업 유형)에 걸려야 한다 — 본문의 "테스트"만 걸리면 보정 블록만 나온다
+      const bodyOnly = await runHook("user-prompt-submit.ts", dir, { prompt: "테스트 접근을 어떻게 잡을까" });
+      expect(JSON.parse(bodyOnly).hookSpecificOutput.additionalContext).not.toContain("관련 작업 기록");
+      // "테스트" → recommend(테스트 생략), "스토어" → task area 둘 다 매칭
+      const both = await runHook("user-prompt-submit.ts", dir, { prompt: "스토어 테스트 접근을 어떻게 잡을까" });
       const ctx = JSON.parse(both).hookSpecificOutput.additionalContext as string;
       expect(ctx).toContain("관련 보정 항목");
       expect(ctx).toContain("일회성 스크립트 테스트 생략 가능"); // 보정 블록
@@ -478,6 +482,38 @@ test(
       await setTopic(mem, "s1", null);
       expect(ctxOf(await run())).toContain("현재 주제 없음");
       expect(ctxOf(await run())).not.toContain("현재 주제 없음");
+    } finally {
+      await mem.shutdown();
+      await rmProject(dir);
+    }
+  },
+  30000
+);
+
+test(
+  "user-prompt-submit: 문구 다듬기·짧은 승인은 검색 생략, 같은 세션 재주입 생략(compact 뒤에는 다시)",
+  async () => {
+    const { dir, mem } = await seeded();
+    try {
+      const q = "일회성 스크립트에도 테스트가 필요할까?";
+      const run = (prompt: string, sid?: string) =>
+        runHook("user-prompt-submit.ts", dir, { ...(sid && { session_id: sid }), prompt });
+      // 검색 생략: 항목에 걸리는 단어가 있어도 싣지 않는다
+      expect(await run("스크립트 문구를 좀 더 자연스럽게 고쳐줘")).toBe("");
+      expect(await run("네, 진행")).toBe("");
+      // 같은 세션: 첫 메시지에만 싣는다. 다른 세션·세션 id 없는 호출은 영향 없다
+      expect(await run(q, "dd1")).toContain("일회성 스크립트 테스트 생략 가능");
+      expect(await run(q, "dd1")).toBe("");
+      expect(await run(q, "dd2")).toContain("일회성 스크립트 테스트 생략 가능");
+      expect(await run(q)).toContain("일회성 스크립트 테스트 생략 가능");
+      // 내용이 바뀐 항목은 다시 싣는다
+      const id = (await mem.search(["스크립트"]))[0].id;
+      await mem.update(id, { evidence: "2026-06-21 다시 확인" });
+      expect(await run(q, "dd1")).toContain("2026-06-21 다시 확인");
+      expect(await run(q, "dd1")).toBe("");
+      // compact: 앞서 실은 항목이 컨텍스트에서 사라졌으므로 다시 싣는다
+      await runHook("session-start.ts", dir, { session_id: "dd1", source: "compact" });
+      expect(await run(q, "dd1")).toContain("일회성 스크립트 테스트 생략 가능");
     } finally {
       await mem.shutdown();
       await rmProject(dir);

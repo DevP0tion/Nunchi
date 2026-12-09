@@ -4505,6 +4505,24 @@ function writeDelivered(docDir, sid, agentId, rev) {
   if (name)
     writeAtomic(join2(sessionsDir(docDir), name), String(rev));
 }
+function readInjected(docDir, sid) {
+  if (!SAFE_ID.test(sid))
+    return {};
+  try {
+    const m = JSON.parse(readFileSync2(join2(sessionsDir(docDir), `${sid}.injected`), "utf8"));
+    return m && typeof m === "object" ? m : {};
+  } catch {
+    return {};
+  }
+}
+function writeInjected(docDir, sid, m) {
+  if (SAFE_ID.test(sid))
+    writeAtomic(join2(sessionsDir(docDir), `${sid}.injected`), JSON.stringify(m));
+}
+function clearInjected(docDir, sid) {
+  if (SAFE_ID.test(sid))
+    rmSync(join2(sessionsDir(docDir), `${sid}.injected`), { force: true });
+}
 function removeSessionFiles(docDir, sid) {
   if (!SAFE_ID.test(sid))
     return;
@@ -4520,6 +4538,37 @@ function removeSessionFiles(docDir, sid) {
       rmSync(join2(dir, n), { force: true });
 }
 
+// memory/tokens.ts
+var JOSA = /(\uC5D0\uC11C|\uC73C\uB85C|\uC5D0\uAC8C|\uAE4C\uC9C0|\uBD80\uD130|\uCC98\uB7FC|\uBCF4\uB2E4|\uD55C\uD14C|\uC774\uB098|\uC774\uB791|\uD558\uACE0|[\uC740\uB294\uC774\uAC00\uC744\uB97C\uC758\uC5D0\uB3C4\uB9CC\uC640\uACFC\uB85C\uB791])$/;
+var stem = (w) => {
+  const s = w.replace(JOSA, "");
+  return s !== w && [...s].length >= 2 ? s : w;
+};
+var STOP_KO = new Set(("\uC5D0\uC11C \uC73C\uB85C \uC5D0\uAC8C \uAE4C\uC9C0 \uBD80\uD130 \uCC98\uB7FC \uBCF4\uB2E4 \uD558\uACE0 \uAC19\uC740 \uAC19\uC774 \uC54A\uB294 \uC54A\uC740 \uC54A\uACE0 \uC544\uB2C8\uB77C \uC544\uB2C8\uACE0 \uD558\uB294 \uD558\uAC8C \uD574\uC11C \uD574\uC918 \uD574\uC8FC\uC138\uC694 \uD558\uC790 \uD560\uB798 " + "\uC2F6\uC5B4 \uC2F6\uB2E4 \uC788\uB294 \uC788\uB2E4 \uC5C6\uB294 \uC5C6\uB2E4 \uC774\uB7F0 \uADF8\uB7F0 \uC800\uB7F0 \uC5B4\uB5A4 \uC774\uAC83 \uADF8\uAC83 \uC9C0\uAE08 \uD604\uC7AC \uC774\uBC88 \uC774\uC804 \uB2E4\uC74C \uBAA8\uB450 \uC804\uBD80 \uC804\uCCB4 \uC804\uCCB4\uC801 \uC5EC\uC804\uD788 " + "\uADF8\uB798\uC11C \uADF8\uB9AC\uACE0 \uADF8\uB7F0\uB370 \uD558\uC9C0\uB9CC \uB610\uB294 \uD639\uC740 \uD2B9\uD788 \uB2E4\uB978 \uC815\uB3C4 \uB0B4\uAC00 \uC6B0\uB9AC \uC774\uC81C \uC880 \uB354 \uC798 \uB2E4\uC2DC \uBC14\uB85C \uADF8\uB0E5 \uADF8\uB300\uB85C \uAC00\uB2A5 \uAC00\uB2A5\uD560\uAE4C " + "\uB300\uD55C \uC704\uD55C \uD1B5\uD574 \uAD00\uB828 \uACBD\uC6B0 \uBD80\uBD84").split(" "));
+var ASCII = /^[\x00-\x7f]+$/;
+function stripHandoff(typed) {
+  if (!/^Background \(from the session that started this one\):/.test(typed))
+    return typed;
+  return typed.replace(/^.*\n?/, "").replace(/^Task:[ \t]*$/m, " ").split(/\nShared notes folder for this group of sessions/)[0].trim();
+}
+function promptTokens(prompt, max = 8) {
+  const text = prompt.replace(/https?:\/\/\S+/g, " ").replace(/[A-Za-z]:[\\/][^\s`'")\]]*/g, " ");
+  return [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2))].filter((t) => {
+    const s = stem(t);
+    if (STOP_KO.has(s) || STOP_KO.has(t))
+      return false;
+    return !ASCII.test(s) || s.length >= 4 || /^[A-Za-z]{2}$/.test(s);
+  }).slice(0, max);
+}
+var WORDING = /(->|\u2192)|(\uD45C\uD604|\uBB38\uAD6C|\uB9D0\uD22C|\uBB38\uC7A5|\uC5B4\uD718|\uB2E8\uC5B4)\S*\s.*?(\uBC14\uAFD4|\uBC14\uAFB8|\uAC1C\uC120|\uACE0\uCCD0|\uB2E4\uB4EC|\uAC80\uC218|\uC81C\uAC70|\uC54C\uB9DE)/s;
+var APPROVAL = new Set("\uB124 \uC608 \uC751 \uADF8\uB798 \uC88B\uC544 \uC88B\uC544\uC694 \uC624\uCF00\uC774 ok okay yes \uC2B9\uC778 \uC9C4\uD589 \uD655\uC815 \uC815\uC0C1 \uACC4\uC18D \uC2DC\uC791 \uD638\uCD9C \uC9C8\uBB38 \uB3C4\uAD6C \uC9C8\uBB38\uB3C4\uAD6C \uACC4\uD68D \uC218\uB9BD \uC791\uC131 \uC124\uACC4 \uC774\uB300\uB85C \uD558\uB418 \uC54C\uACA0\uC5B4 \uB9DE\uC544".split(" "));
+function skipsSearch(prompt) {
+  const n = [...prompt].length;
+  if (n <= 150 && WORDING.test(prompt))
+    return true;
+  return n <= 20 && promptTokens(prompt, Infinity).every((w) => APPROVAL.has(w.replace(/(\uC73C\uB85C|\uB85C|\uC744|\uB97C|\uC740|\uB294|\uC774|\uAC00)$/, "")));
+}
+
 // hooks/user-prompt-submit.ts
 var projectDir = hookProjectDir();
 var input = await readStdinJson();
@@ -4529,11 +4578,11 @@ if (/^\s*Another Claude session/.test(raw))
 var pasted = [...raw.matchAll(/<pasted_content[^>]*>([\s\S]*?)<\/pasted_content[^>]*>/g)].map((m) => m[1]).join(`
 `);
 var typed = (raw.replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1[^>]*>/g, " ").trim() || pasted).trim();
-var prompt = /^Background \(from the session that started this one\):/.test(typed) ? (typed.split(/\nTask:[ \t]*\n/)[1] ?? typed.replace(/^.*\n?/, "")).split(/\nShared notes folder for this group of sessions/)[0].trim() : typed;
+var prompt = stripHandoff(typed);
 var sid = input.session_id;
 if (!prompt && !sid)
   process.exit(0);
-var tokens = [...new Set(prompt.split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2))].slice(0, 8);
+var tokens = skipsSearch(prompt) ? [] : promptTokens(prompt);
 if (!tokens.length && !sid)
   process.exit(0);
 try {
@@ -4567,17 +4616,31 @@ try {
           mem.search(tokens, { limit: 3, excludeCore: true, sections: ["punish", "recommend", "env"], strict: true, ...t }),
           mem.search(tokens, { limit: 2, sections: ["task"], strict: true, ...t })
         ]);
+        let docDir = null;
+        try {
+          docDir = sid ? resolveDocDir(projectDir, loadConfig(projectDir)) : null;
+        } catch {}
+        const seen = docDir ? readInjected(docDir, sid) : {};
+        const fresh = (rows) => rows.filter((r) => !(r.id in seen) || seen[r.id] !== r.updated_at);
+        const [newCal, newTasks] = [fresh(cal), fresh(tasks)];
         const fmt = (rows) => rows.map((r) => {
           const l = formatMemoryEntries([r]);
           return r.topic ? l.replace(/^- /, "- [\uC8FC\uC81C] ") : l;
         }).join(`
 `);
-        if (cal.length)
+        if (newCal.length)
           blocks.push(`[nunchi] \uC774\uBC88 \uC694\uCCAD \uAD00\uB828 \uBCF4\uC815 \uD56D\uBAA9:
-${fmt(cal)}`);
-        if (tasks.length)
+${fmt(newCal)}`);
+        if (newTasks.length)
           blocks.push(`[nunchi] \uC774\uBC88 \uC694\uCCAD \uAD00\uB828 \uC791\uC5C5 \uAE30\uB85D (\uC720\uC0AC \uC791\uC5C5 \uD50C\uB808\uC774\uBD81 \u2014 \uC808\uCC28\uAC00 \uC2E4\uC81C\uC640 \uB2E4\uB974\uBA74 nunchi_update\uB85C \uAD50\uC815\uD560 \uAC83):
-${fmt(tasks)}`);
+${fmt(newTasks)}`);
+        if (docDir && newCal.length + newTasks.length) {
+          for (const r of [...newCal, ...newTasks])
+            seen[r.id] = r.updated_at ?? "";
+          try {
+            writeInjected(docDir, sid, seen);
+          } catch {}
+        }
       } catch {}
     }
     if (blocks.length) {

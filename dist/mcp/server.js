@@ -23668,6 +23668,24 @@ function writeDelivered(docDir, sid, agentId, rev) {
   if (name)
     writeAtomic(join4(sessionsDir(docDir), name), String(rev));
 }
+function readInjected(docDir, sid) {
+  if (!SAFE_ID.test(sid))
+    return {};
+  try {
+    const m = JSON.parse(readFileSync4(join4(sessionsDir(docDir), `${sid}.injected`), "utf8"));
+    return m && typeof m === "object" ? m : {};
+  } catch {
+    return {};
+  }
+}
+function writeInjected(docDir, sid, m) {
+  if (SAFE_ID.test(sid))
+    writeAtomic(join4(sessionsDir(docDir), `${sid}.injected`), JSON.stringify(m));
+}
+function clearInjected(docDir, sid) {
+  if (SAFE_ID.test(sid))
+    rmSync(join4(sessionsDir(docDir), `${sid}.injected`), { force: true });
+}
 function removeSessionFiles(docDir, sid) {
   if (!SAFE_ID.test(sid))
     return;

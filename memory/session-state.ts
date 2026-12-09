@@ -2,6 +2,7 @@
 // <docDir>/sessions/<sid>.json              현재 주제 + rev
 // <docDir>/sessions/<sid>.delivered         메인 에이전트가 마지막으로 받은 rev
 // <docDir>/sessions/<sid>.<agentId>.delivered  서브에이전트별 rev
+// <docDir>/sessions/<sid>.injected          이 세션에 자동 주입한 항목 (훅이 쓰고 읽는다)
 // bun:sqlite·socket.io를 import하지 않는다 (훅 dist 번들 오염 방지 — memory-config.ts와 같은 이유).
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -73,7 +74,27 @@ export function writeDelivered(docDir: string, sid: string, agentId: string | nu
   if (name) writeAtomic(join(sessionsDir(docDir), name), String(rev));
 }
 
-/** <sid>.json, <sid>.delivered, <sid>.<agentId>.delivered (+ 남은 tmp 파일) 삭제. sid에 "."이 올 수 없어 접두 일치가 모호하지 않다 */
+/** 이 세션에 자동 주입한 항목: id → 그때의 updated_at. 없음·파싱 실패 → {} */
+export function readInjected(docDir: string, sid: string): Record<string, string> {
+  if (!SAFE_ID.test(sid)) return {};
+  try {
+    const m = JSON.parse(readFileSync(join(sessionsDir(docDir), `${sid}.injected`), "utf8"));
+    return m && typeof m === "object" ? m : {};
+  } catch {
+    return {};
+  }
+}
+
+export function writeInjected(docDir: string, sid: string, m: Record<string, string>): void {
+  if (SAFE_ID.test(sid)) writeAtomic(join(sessionsDir(docDir), `${sid}.injected`), JSON.stringify(m));
+}
+
+/** 컨텍스트가 비워지면(compact·clear) 주입 기록도 비운다 — 앞서 실은 항목이 더는 컨텍스트에 없다 */
+export function clearInjected(docDir: string, sid: string): void {
+  if (SAFE_ID.test(sid)) rmSync(join(sessionsDir(docDir), `${sid}.injected`), { force: true });
+}
+
+/** <sid>.json, <sid>.delivered, <sid>.injected, <sid>.<agentId>.delivered (+ 남은 tmp 파일) 삭제. sid에 "."이 올 수 없어 접두 일치가 모호하지 않다 */
 export function removeSessionFiles(docDir: string, sid: string): void {
   if (!SAFE_ID.test(sid)) return;
   const dir = sessionsDir(docDir);

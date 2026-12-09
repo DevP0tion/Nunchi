@@ -161,6 +161,19 @@ test("search strict(훅 자동 주입): 2자 ASCII 무시, 2자 단어 하나만
   expect(s.search(["문제", "고쳐줘"], { limit: 5, strict: true })).toEqual([]);
   expect(s.search(["키보드", "고쳐줘"], { limit: 5, strict: true }).map((r) => r.id)).toEqual([d]);
   expect(s.search(["탐색", "문제"], { limit: 5, strict: true }).map((r) => r.id)).toEqual([d]);
+  // 2글자 영문은 단어 경계로만 일치 (대소문자 무관) — "ui"가 "[UI: …]"에는 걸리고 build·guide 속에는 안 걸린다
+  const g = s.add({ section: "env", area: "[빌드: 안내]", rule: "build guide는 릴리스 전에 갱신", evidence: "2026-09-30 누락" });
+  expect(s.search(["ui"], { limit: 5, strict: true }).map((r) => r.id)).toEqual([d]);
+  expect(s.search(["ui"], { limit: 5 }).map((r) => r.id).sort()).toEqual([d, g].sort());
+});
+
+test("search strict: 작업 기록은 area에 걸린 단어가 있어야 한다 (본문에만 걸리면 제외)", () => {
+  const s = makeStore();
+  const t = s.add({ section: "task", area: "[릴리스: 버전 배포]", rule: "접근: 플러그인 캐시를 비우고 테스트를 돌린다", evidence: "2026-09-30 완료" });
+  const e = s.add({ section: "env", area: "[윈도우: 캐시]", rule: "플러그인 캐시는 수동 삭제", evidence: "2026-09-30 잠김" });
+  expect(s.search(["플러그인"], { limit: 5, strict: true }).map((r) => r.id)).toEqual([e]); // 보정 항목은 본문 일치로 충분
+  expect(s.search(["릴리스", "플러그인"], { limit: 5, strict: true }).map((r) => r.id)).toEqual([t, e]);
+  expect(s.search(["플러그인"], { limit: 5 }).map((r) => r.id).sort()).toEqual([t, e].sort()); // nunchi_search는 그대로
 });
 
 const SAMPLE_DOC = `# 보정 — my-project

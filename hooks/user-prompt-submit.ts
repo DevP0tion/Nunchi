@@ -1,11 +1,13 @@
 #!/usr/bin/env bun
 // nunchi UserPromptSubmit hook (Bun)
 // 프롬프트 어절로 보정 DB를 검색해 관련 항목만 조용히 주입한다.
+// 문구 다듬기·짧은 승인은 검색하지 않고, 같은 세션에 이미 실은 항목은 다시 싣지 않는다.
 // 매 메시지 경로 — 서버 미기동이면 스폰하지 않고 즉시 통과한다 (noSpawn).
 // 코어(벌주는 것 3+)는 SessionStart가 이미 주입했으므로 제외(excludeCore).
 import { readStdinJson, formatMemoryEntries, hookProjectDir, loadConfig, resolveDocDir } from "./config.ts";
 import { TOPIC_CLEARED, formatTopicBlock } from "./topic.ts";
-import { readDelivered, writeDelivered } from "../memory/session-state.ts";
+import { readDelivered, readInjected, writeDelivered, writeInjected } from "../memory/session-state.ts";
+import { promptTokens, skipsSearch, stripHandoff } from "../memory/tokens.ts";
 
 const projectDir = hookProjectDir();
 const input = await readStdinJson();
@@ -18,17 +20,13 @@ if (/^\s*Another Claude session/.test(raw)) process.exit(0);
 const pasted = [...raw.matchAll(/<pasted_content[^>]*>([\s\S]*?)<\/pasted_content[^>]*>/g)]
   .map((m) => m[1]).join("\n");
 const typed = (raw.replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1[^>]*>/g, " ").trim() || pasted).trim();
-// 다른 세션이 넘긴 인계 메시지("Background (…): 배경 / Task: 지시 / Shared notes folder …") — 머리말·배경·노트 안내는
-// 지시가 아니라서 Task 본문으로만 검색한다. Task 줄이 없으면 머리말 줄만 뗀다
-const prompt = /^Background \(from the session that started this one\):/.test(typed)
-  ? (typed.split(/\nTask:[ \t]*\n/)[1] ?? typed.replace(/^.*\n?/, "")).split(/\nShared notes folder for this group of sessions/)[0].trim()
-  : typed;
+const prompt = stripHandoff(typed);
 const sid = input.session_id;
 // 세션 id가 없으면 기존 동작 — 검색할 글이 없으면 통과. 있으면 등록·변경 전달은 글이 없어도 한다
 if (!prompt && !sid) process.exit(0);
 
-// 토큰화: 문자·숫자 연속만, 2자 이상, 중복 제거, 등장 순 최대 8개
-const tokens = [...new Set(prompt.split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2))].slice(0, 8);
+// 검색 단어: 경로·기능어·짧은 영문을 뺀 등장 순 최대 8개 (memory/tokens.ts). 문구 다듬기·짧은 승인이면 검색 생략
+const tokens = skipsSearch(prompt) ? [] : promptTokens(prompt);
 if (!tokens.length && !sid) process.exit(0);
 
 try {
@@ -71,13 +69,23 @@ try {
           mem.search(tokens, { limit: 3, excludeCore: true, sections: ["punish", "recommend", "env"], strict: true, ...t }),
           mem.search(tokens, { limit: 2, sections: ["task"], strict: true, ...t }),
         ]);
+        // 같은 세션에 이미 실은 항목은 뺀다 (그 뒤 내용이 바뀐 항목은 다시 싣는다)
+        let docDir: string | null = null;
+        try { docDir = sid ? resolveDocDir(projectDir, loadConfig(projectDir)) : null; } catch { /* 경로 해석 실패 — 중복 제거 없이 싣는다 */ }
+        const seen = docDir ? readInjected(docDir, sid) : {};
+        const fresh = (rows: typeof cal) => rows.filter((r) => !(r.id in seen) || seen[r.id] !== r.updated_at);
+        const [newCal, newTasks] = [fresh(cal), fresh(tasks)];
         const fmt = (rows: typeof cal) =>
           rows.map((r) => { const l = formatMemoryEntries([r]); return r.topic ? l.replace(/^- /, "- [주제] ") : l; }).join("\n");
-        if (cal.length) blocks.push(`[nunchi] 이번 요청 관련 보정 항목:\n${fmt(cal)}`);
-        if (tasks.length)
+        if (newCal.length) blocks.push(`[nunchi] 이번 요청 관련 보정 항목:\n${fmt(newCal)}`);
+        if (newTasks.length)
           blocks.push(
-            `[nunchi] 이번 요청 관련 작업 기록 (유사 작업 플레이북 — 절차가 실제와 다르면 nunchi_update로 교정할 것):\n${fmt(tasks)}`
+            `[nunchi] 이번 요청 관련 작업 기록 (유사 작업 플레이북 — 절차가 실제와 다르면 nunchi_update로 교정할 것):\n${fmt(newTasks)}`
           );
+        if (docDir && newCal.length + newTasks.length) {
+          for (const r of [...newCal, ...newTasks]) seen[r.id] = r.updated_at ?? "";
+          try { writeInjected(docDir, sid, seen); } catch { /* 기록 실패 — 다음 메시지에 다시 실릴 뿐 */ }
+        }
       } catch { /* 검색 실패 — 주제 블록만이라도 내보낸다 */ }
     }
     if (blocks.length) {

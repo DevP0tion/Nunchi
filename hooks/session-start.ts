@@ -14,13 +14,17 @@ import {
   readStdinJson,
 } from "./config.ts";
 import { TOPIC_CLEARED, TOPIC_LIST_MAX, fitTopicBlock, formatCoreBlock, formatTopicList, sessionIdLine } from "./topic.ts";
-import { writeDelivered } from "../memory/session-state.ts";
+import { clearInjected, writeDelivered } from "../memory/session-state.ts";
 
 const projectDir = hookProjectDir();
 const input = await readStdinJson();
 const sid = input.session_id;
 const cfg = loadConfig(projectDir);
 const docDir = resolveDocDir(projectDir, cfg);
+// compact·clear: 앞서 자동 주입한 항목이 컨텍스트에서 사라졌다 — 다시 실을 수 있게 주입 기록을 비운다
+if (sid && (input.source === "compact" || input.source === "clear")) {
+  try { clearInjected(docDir, String(sid)); } catch { /* 못 비워도 주입은 계속 — 재주입만 생략된다 */ }
+}
 
 // 초기화: path 폴더(db 위치)가 없으면 생성
 try {
