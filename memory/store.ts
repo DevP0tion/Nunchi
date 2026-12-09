@@ -97,6 +97,8 @@ export interface MemoryTree {
   siblings: MemoryEntry[];
   /** 자유 참조 */
   refs: MemoryEntry[];
+  /** 이 항목을 자유 참조로 가리키는 항목 (역참조), id 순 */
+  backrefs: MemoryEntry[];
 }
 
 const COLS = "id, section, area, rule, evidence, confidence, kind, updated_at";
@@ -436,6 +438,9 @@ export function createMemoryStore(db: Database) {
   const simStmt = db.prepare(
     `SELECT ${COLS} FROM memory WHERE id != ? AND promoted_to IS NULL ORDER BY updated_at DESC`
   );
+  const backrefStmt = db.prepare(
+    `SELECT ${COLS}, refs FROM memory WHERE id != ? AND refs != '[]' ORDER BY id`
+  );
   const exportStmt = db.prepare(
     `SELECT seq, ts, type, entry_id, parent_id, refs, payload FROM events ORDER BY seq`
   );
@@ -730,6 +735,10 @@ export function createMemoryStore(db: Database) {
         domain,
         siblings,
         refs,
+        // ponytail: refs가 JSON 열이라 참조를 가진 행만 JS로 거른다 — 수백 행 규모
+        backrefs: (backrefStmt.all(id) as (MemoryEntry & { refs: string })[])
+          .filter((r) => (JSON.parse(r.refs) as number[]).includes(id))
+          .map(({ refs: _r, ...e }) => e),
       };
     },
     /** canonical 저널 전량 — JSONL 내보내기·감사용 */

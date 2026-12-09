@@ -141,6 +141,9 @@ test("tree: 도메인 형제·자유 참조·canonical 부모", () => {
   expect(s.tree(o)!.parent?.id).toBe(a);
   expect(s.link(a, [c])).toBe(true);
   expect(s.tree(a)!.refs.map((e) => e.id)).toEqual([c]);
+  expect(s.tree(c)!.backrefs.map((e) => e.id)).toEqual([a]); // 역참조 — c를 가리키는 항목
+  expect(s.tree(a)!.backrefs).toEqual([]);
+  expect("refs" in s.tree(c)!.backrefs[0]).toBe(false);      // 내부 컬럼은 내보내지 않는다
   expect(s.link(a, [c, c])).toBe(true); // 중복은 병합
   expect(s.tree(a)!.refs.length).toBe(1);
   expect(() => s.link(a, [9999])).toThrow(); // 없는 참조 대상

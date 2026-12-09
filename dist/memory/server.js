@@ -17375,6 +17375,7 @@ function createMemoryStore(db) {
      ORDER BY seq DESC LIMIT 1`);
   const allStmt = db.prepare(`SELECT ${COLS} FROM memory WHERE id != ? AND section != 'observe' ORDER BY updated_at DESC`);
   const simStmt = db.prepare(`SELECT ${COLS} FROM memory WHERE id != ? AND promoted_to IS NULL ORDER BY updated_at DESC`);
+  const backrefStmt = db.prepare(`SELECT ${COLS}, refs FROM memory WHERE id != ? AND refs != '[]' ORDER BY id`);
   const exportStmt = db.prepare(`SELECT seq, ts, type, entry_id, parent_id, refs, payload FROM events ORDER BY seq`);
   const domainOf = (area) => /^\[([^:\]]+)/.exec(area)?.[1]?.trim() ?? null;
   return {
@@ -17648,7 +17649,8 @@ function createMemoryStore(db) {
         promotedTo: byId(row.promoted_to),
         domain,
         siblings,
-        refs
+        refs,
+        backrefs: backrefStmt.all(id).filter((r) => JSON.parse(r.refs).includes(id)).map(({ refs: _r, ...e }) => e)
       };
     },
     exportEvents() {
