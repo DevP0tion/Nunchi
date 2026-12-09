@@ -80,7 +80,8 @@ if (input.stop_hook_active) {
 /** transcript 줄에서 작업 신호·기록·주입을 구간 상태에 쌓는다 (Claude Code jsonl 형식) */
 function scan(text: string): void {
   for (const line of text.split("\n")) {
-    if (!line.includes('"tool_use"') && !line.includes("nunchi")) continue; // 대부분의 줄은 파싱하지 않는다
+    // 대부분의 줄은 파싱하지 않는다. 마지막 조건은 검색·목록 결과 줄 — 도구 이름이 없어 앞의 둘에 걸리지 않는다
+    if (!line.includes('"tool_use"') && !line.includes("nunchi") && !line.includes('section\\":\\"task')) continue;
     let j: any;
     try {
       j = JSON.parse(line);

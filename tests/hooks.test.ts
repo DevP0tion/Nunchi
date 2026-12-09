@@ -323,6 +323,11 @@ test(
       stop = session();
       expect(await stop(injectedLine("- (#10) [작업 기록·미검증] [릴리스: 배포]: r (근거: e)"), commit)).toContain("(B)");
       expect(await stop(toolUseLine(UPD, { id: 10, action: "confirm" }), commit)).toBe("");
+      // 검색 결과로 본 작업 기록 id의 재확인도 작업 기록이다 — 결과 줄에는 도구 이름이 없다
+      stop = session();
+      const found = JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t",
+        content: [{ type: "text", text: JSON.stringify({ rows: [{ id: 31, section: "task", area: "[릴리스: 배포]" }] }) }] }] } }) + "\n";
+      expect(await stop(found, toolUseLine(UPD, { id: 31, action: "confirm" }), commit)).toBe("");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -43,7 +43,7 @@ export function promptTokens(prompt: string, max = 8): string[] {
     .slice(0, max);
 }
 
-const WORDING = /(->|→)|(표현|문구|말투|문장|어휘|단어)\S*\s.*?(바꿔|바꾸|개선|고쳐|다듬|검수|제거|알맞)/s;
+const WORDING = /(표현|문구|말투|문장|어휘|단어)\S*\s.*?(바꿔|바꾸|개선|고쳐|다듬|검수|제거|알맞)/s;
 const APPROVAL = new Set(
   "네 예 응 그래 좋아 좋아요 오케이 ok okay yes 승인 진행 확정 정상 계속 시작 호출 질문 도구 질문도구 계획 수립 작성 설계 이대로 하되 알겠어 맞아".split(" ")
 );

@@ -199,7 +199,7 @@ if (input.stop_hook_active) {
 function scan(text) {
   for (const line of text.split(`
 `)) {
-    if (!line.includes('"tool_use"') && !line.includes("nunchi"))
+    if (!line.includes('"tool_use"') && !line.includes("nunchi") && !line.includes("section\\\":\\\"task"))
       continue;
     let j;
     try {
