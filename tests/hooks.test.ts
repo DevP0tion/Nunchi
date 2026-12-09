@@ -222,7 +222,9 @@ test(
       expect(ctx).toContain("nunchi_search"); // 규약 안내
       expect(ctx).toContain("배포 게이트를 생략하지 않는다"); // 코어
       expect(ctx).not.toContain("일회성 스크립트"); // 저신뢰는 프롬프트 없이는 주입 안 함
-      expect(ctx).toContain("완결된 작업"); // task 기록 규약 요약
+      // 기록은 메인 에이전트 몫 — 서브에이전트는 어긋남을 보고에 적는다
+      expect(ctx).toContain("최종 보고");
+      expect(ctx).not.toContain("section: task");
     } finally {
       await mem.shutdown();
       // 서버 다운: 규약 1줄은 그래도 주입 (도구 사용 안내는 유효)

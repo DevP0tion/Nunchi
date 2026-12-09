@@ -11,7 +11,7 @@ description: 작업 강도 보정("적당히") 규약. 프로젝트별 보정 DB
 
 - 저장소: `{path 폴더}/memory.db`의 `memory` 테이블 (프로젝트별 독립, memory server가 단일 소유). 항목 필드: section(punish=벌주는 것 / recommend=권장 / env=환경 특이사항 / task=작업 기록 / observe=관찰), kind(권장 전용: level=강도 권고 / method=방법 기록), area("[영역: 짧은 상황 서술]"), rule, evidence, confidence. 모든 변경은 같은 DB의 append-only `events` 테이블(canonical 저널)에 남는다 — 파생 상태(memory·FTS)는 replay로 재구축 가능하고, 내보내기는 `mem:export`(JSONL)가 담당한다.
 - 회수 3계층:
-  1. **자동 주입** — SessionStart가 규약 요약 + 코어('벌주는 것'·'권장(방법)' 신뢰도 3+)를, UserPromptSubmit이 프롬프트 관련 보정 3건 + 작업 기록 2건을 각 쿼터로(문구 다듬기·짧은 승인에는 생략, 같은 세션에 이미 실은 항목은 compact 전까지 다시 싣지 않는다), SubagentStart가 서브에이전트에 규약+코어를 주입한다. 모델 개입 없음.
+  1. **자동 주입** — SessionStart가 규약 요약 + 코어('벌주는 것'·'권장(방법)' 신뢰도 3+)를, UserPromptSubmit이 프롬프트 관련 보정 3건 + 작업 기록 2건을 각 쿼터로(문구 다듬기·짧은 승인에는 생략, 같은 세션에 이미 실은 항목은 compact 전까지 다시 싣지 않는다), SubagentStart가 서브에이전트에 조회 안내+코어를 주입한다. 모델 개입 없음. 동작 단위는 세션이다 — 서브에이전트는 기록하지 않고 어긋남·환경 특이사항을 최종 보고에 적으며, 메인 에이전트가 그 보고를 받아 기록한다.
   2. **`nunchi_search`** — 주입으로 부족할 때. 원문 어휘에 얽매이지 말고 유의어·관련어·한/영 변형 쿼리 2-5개를 배열로 전달한다 (시맨틱 매칭은 쿼리를 만드는 쪽의 몫).
   3. **`nunchi_list`** — 판단이 중요하거나 검색이 애매할 때. 전량(몇 KB)을 읽고 인컨텍스트에서 직접 선별한다 — recall 100%.
 - 기존 calibration.md는 서버 기동 시 1회 자동 임포트되고 `.imported`로 보존된다. 내보내기가 필요하면 memory client의 `doc()`이 DB에서 markdown을 렌더링한다.
