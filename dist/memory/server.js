@@ -17511,7 +17511,7 @@ function createMemoryStore(db) {
         if (word)
           rows = rows.filter((r) => {
             const c = getStmt.get(r.id);
-            return [c.area, c.rule, c.evidence, c.keywords].some((f) => word.test(f));
+            return (q.length === 3 ? [c.area] : [c.area, c.rule, c.evidence, c.keywords]).some((f) => word.test(f));
           });
         const lq = q.toLowerCase();
         for (const r of rows) {

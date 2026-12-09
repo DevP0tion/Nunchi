@@ -549,7 +549,8 @@ export function createMemoryStore(db: Database) {
      *  strict(훅 자동 주입): 2글자 영문(PR·UI·DB)은 영어 단어 속 부분 문자열에 다 걸리므로 단어 경계로만
      *  일치시키고(그 밖의 2글자 ASCII는 버린다), 2글자 단어 하나만 걸린 항목은 근거가 약해 뺀다 —
      *  3글자 이상 단어(또는 경계 일치한 2글자 영문)나 단어 둘이 걸려야 한다.
-     *  3글자 영문(git·mcp·dev)도 단어 경계로만 일치시키고 보조 단어로만 센다 — 흔해서(git이 항목 절반에 걸린다) 혼자서는 올리지 못한다.
+     *  3글자 영문(git·mcp·dev)은 area에 단어 경계로 걸릴 때만, 보조 단어로만 센다 — 흔해서(git이 항목 절반에 걸린다) 본문까지 보면
+     *  추가·확인 같은 흔한 2글자 단어와 짝지어 무관한 항목을 올린다.
      *  작업 기록은 area(작업 유형)에 걸린 단어가 있어야 한다 — 본문이 길어 일반어가 어딘가에 걸리기 쉽다.
      *  모델 쿼리 확장(nunchi_search)과 훅 자동 주입이 공유하는 유일한 검색 경로 */
     search(
@@ -591,7 +592,7 @@ export function createMemoryStore(db: Database) {
         if (word)
           rows = rows.filter((r) => {
             const c = getStmt.get(r.id) as Row;
-            return [c.area, c.rule, c.evidence, c.keywords].some((f) => word.test(f));
+            return (q.length === 3 ? [c.area] : [c.area, c.rule, c.evidence, c.keywords]).some((f) => word.test(f));
           });
         const lq = q.toLowerCase();
         for (const r of rows) {

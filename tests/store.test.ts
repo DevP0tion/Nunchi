@@ -165,9 +165,10 @@ test("search strict(훅 자동 주입): 2자 ASCII 무시, 2자 단어 하나만
   const g = s.add({ section: "env", area: "[빌드: 안내]", rule: "build guide는 릴리스 전에 갱신", evidence: "2026-09-30 누락" });
   expect(s.search(["ui"], { limit: 5, strict: true }).map((r) => r.id)).toEqual([d]);
   expect(s.search(["ui"], { limit: 5 }).map((r) => r.id).sort()).toEqual([d, g].sort());
-  // 3글자 영문도 단어 경계로만 일치하고, 보조 단어다 — 혼자서는 항목을 올리지 못한다 (git은 항목 절반에 걸린다)
+  // 3글자 영문은 area에 단어 경계로 걸릴 때만 세고, 보조 단어다 — 혼자서는 항목을 올리지 못한다 (git은 항목 절반에 걸린다)
   const m = s.add({ section: "env", area: "[git: 훅]", rule: "푸시 전에 확인", evidence: "2026-09-30 e" });
   s.add({ section: "env", area: "[검토: 통과]", rule: "legit한 것만 푸시", evidence: "2026-09-30 e" });
+  s.add({ section: "env", area: "[배포: 순서]", rule: "git 태그 뒤에 푸시", evidence: "2026-09-30 e" }); // 본문의 git은 세지 않는다
   expect(s.search(["git"], { limit: 5, strict: true })).toEqual([]);
   expect(s.search(["git", "푸시"], { limit: 5, strict: true }).map((r) => r.id)).toEqual([m]);
 });
