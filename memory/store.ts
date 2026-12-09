@@ -7,7 +7,7 @@
 import type { Database } from "bun:sqlite";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { applyTopicSchema } from "./topics.ts";
-import { stem } from "./tokens.ts";
+import { promptTokens, stem } from "./tokens.ts";
 
 export type MemorySection = "punish" | "recommend" | "env" | "task" | "observe";
 /** 권장 항목의 종류 — level=강도 권고(과잉이었음), method=방법 기록(예측보다 좋았음·사용자가 좋다고 함) */
@@ -286,6 +286,12 @@ export function rebuildDerived(db: Database): void {
         case "add":
         case "observe":
         case "promote":
+          if (ev.type === "promote" && p.into) {
+            // 흡수 승격: 기존 항목이 대상이라 행을 만들지 않는다
+            for (const sid of (p.sources as number[]) ?? [])
+              db.run(`UPDATE memory SET promoted_to = ? WHERE id = ?`, [ev.entry_id, sid]);
+            break;
+          }
           ins.run(ev.entry_id, p.section as string, p.area as string, p.rule as string,
             p.evidence as string, (p.confidence as number) ?? 1,
             fixKind(p.section as MemorySection, p.kind as MemoryKind | undefined), ev.ts);
@@ -425,6 +431,10 @@ export function createMemoryStore(db: Database) {
   );
   const allStmt = db.prepare(
     `SELECT ${COLS} FROM memory WHERE id != ? AND section != 'observe' ORDER BY updated_at DESC`
+  );
+  // 유사 후보 대상 — 승격된 관찰은 뺀다 (승격 대상 항목이 대신 후보가 된다)
+  const simStmt = db.prepare(
+    `SELECT ${COLS} FROM memory WHERE id != ? AND promoted_to IS NULL ORDER BY updated_at DESC`
   );
   const exportStmt = db.prepare(
     `SELECT seq, ts, type, entry_id, parent_id, refs, payload FROM events ORDER BY seq`
@@ -641,6 +651,26 @@ export function createMemoryStore(db: Database) {
         return id;
       })();
     },
+    /** 관찰들을 기존 항목으로 흡수 승격 — 새 행을 만들지 않고 계보만 건다.
+     *  대상의 내용·신뢰도·updated_at은 그대로다 (다시 확인된 것은 confirm이 담당) */
+    promoteInto(sources: number[], target: number): boolean {
+      if (!sources.length) throw new Error("promote에는 근거 관찰 id가 1개 이상 필요하다");
+      return db.transaction(() => {
+        const t = getStmt.get(target) as Row | null;
+        if (!t) throw new Error(`대상 #${target} 없음`);
+        if (t.section === "observe")
+          throw new Error(`대상 #${target}은 관찰이다 — 관찰끼리는 promote(sources)로 묶는다`);
+        for (const sid of sources) {
+          const cur = getStmt.get(sid) as Row | null;
+          if (!cur) throw new Error(`관찰 #${sid} 없음`);
+          if (cur.section !== "observe") throw new Error(`#${sid}는 관찰(observe)이 아니다 (${cur.section})`);
+          if (cur.promoted_to != null) throw new Error(`#${sid}는 이미 #${cur.promoted_to}로 승격됨`);
+        }
+        for (const sid of sources) promoteMark.run(target, sid);
+        logEvent("promote", target, { sources, into: true });
+        return true;
+      })();
+    },
     /** 자유 참조 링크 병합 (비권위 — 지워도 canonical 훼손 없음) */
     link(id: number, refIds: number[]): boolean {
       return db.transaction(() => {
@@ -654,6 +684,26 @@ export function createMemoryStore(db: Database) {
         logEvent("link", id, { refs: clean }, null, clean);
         return true;
       })();
+    },
+    /** 기록 시 유사 후보 — 이 항목 area의 검색 단어가 다른 항목 area에 2개 이상 걸린 것 (관찰 포함).
+     *  근거: 2026-12-10 실측 21건 — 기존 검색 그대로는 정밀도 27%, area 2개 이상은 83%
+     *  (docs/superpowers/specs/2026-12-10-similar-candidates-lineage-design.md §4.1).
+     *  ponytail: 전 행 JS 필터 — 수백 행 규모, tree()의 도메인 형제와 같은 방식 */
+    similar(id: number, limit = 3): MemoryEntry[] {
+      const cur = getStmt.get(id) as Row | null;
+      if (!cur) return [];
+      const words = [...new Set(promptTokens(cur.area, 12).map(stem))]; // 스크립트·스크립트의 → 한 단어로 센다
+      // 2~3글자 영문(UI·git)은 단어 경계로만 — search(strict)와 같은 규칙
+      const hit = (q: string, area: string) =>
+        /^[A-Za-z]{2,3}$/.test(q)
+          ? new RegExp(`(?<![A-Za-z0-9])${q}(?![A-Za-z0-9])`, "i").test(area)
+          : area.toLowerCase().includes(q.toLowerCase());
+      return (simStmt.all(id) as MemoryEntry[])
+        .map((e) => ({ e, n: words.filter((q) => hit(q, e.area)).length }))
+        .filter((x) => x.n >= 2)
+        .sort((a, b) => b.n - a.n) // 안정 정렬 — 일치 수가 같으면 updated_at 내림차순이 유지된다
+        .slice(0, limit)
+        .map((x) => x.e);
     },
     /** 항목의 관계 트리: 승격 계보(canonical) + 도메인 형제(파생) + 자유 참조(비권위) */
     tree(id: number): MemoryTree | null {

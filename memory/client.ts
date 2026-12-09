@@ -86,6 +86,10 @@ export interface MemoryClient {
   /** parent: 관찰(observe) 기록 시 승격 계보의 canonical 부모 항목 id */
   /** keywords: 기록 모델이 낸 검색 키워드 (쉼표 구분) — 형식이 맞으면 서버가 CLI 보강 대신 쓴다 */
   add(e: NewMemoryEntry & { parent?: number; sessionId?: string; keywords?: string }): Promise<number>;
+  /** add와 같되 유사한 기존 항목(관찰 포함, 최대 3건)을 함께 돌려준다 — area 단어 2개 이상 일치 */
+  record(
+    e: NewMemoryEntry & { parent?: number; sessionId?: string; keywords?: string }
+  ): Promise<{ id: number; similar: MemoryEntry[] }>;
   update(
     id: number,
     fields: Partial<NewMemoryEntry> & { confirm?: boolean; reverse?: boolean; sessionId?: string; keywords?: string }
@@ -93,6 +97,8 @@ export interface MemoryClient {
   remove(id: number): Promise<boolean>;
   /** 관찰들 → 보정 항목 승격 (출처 계보 보존) */
   promote(sources: number[], e: NewMemoryEntry): Promise<number>;
+  /** 관찰들을 기존 항목으로 흡수 승격 — 새 항목을 만들지 않고 계보만 건다 (mem:promote의 into) */
+  promoteInto(sources: number[], target: number): Promise<boolean>;
   /** 자유 참조 링크 병합 (mem:update의 link 플래그) */
   link(id: number, refs: number[]): Promise<boolean>;
   /** 항목의 관계 트리 — 승격 계보·도메인 형제·자유 참조 */
@@ -259,9 +265,14 @@ export async function connectMemory(
   return {
     doc: async () => (await req("mem:doc")).doc ?? null,
     add: async (e) => (await req("mem:add", e)).id,
+    record: async (e) => {
+      const r = await req("mem:add", e);
+      return { id: r.id, similar: r.similar ?? [] }; // ?? [] — similar를 모르는 구버전 서버
+    },
     update: async (id, fields) => (await req("mem:update", { id, ...fields })).updated,
     remove: async (id) => (await req("mem:remove", { id })).removed,
     promote: async (sources, e) => (await req("mem:promote", { ...e, sources })).id,
+    promoteInto: async (sources, target) => (await req("mem:promote", { sources, into: target })).updated,
     link: async (id, refs) => (await req("mem:update", { id, link: refs })).updated,
     tree: async (id) => (await req("mem:tree", { id })).tree ?? null,
     exportEvents: async () => {

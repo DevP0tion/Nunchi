@@ -10852,9 +10852,14 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
   return {
     doc: async () => (await req("mem:doc")).doc ?? null,
     add: async (e) => (await req("mem:add", e)).id,
+    record: async (e) => {
+      const r = await req("mem:add", e);
+      return { id: r.id, similar: r.similar ?? [] };
+    },
     update: async (id, fields) => (await req("mem:update", { id, ...fields })).updated,
     remove: async (id) => (await req("mem:remove", { id })).removed,
     promote: async (sources, e) => (await req("mem:promote", { ...e, sources })).id,
+    promoteInto: async (sources, target) => (await req("mem:promote", { sources, into: target })).updated,
     link: async (id, refs) => (await req("mem:update", { id, link: refs })).updated,
     tree: async (id) => (await req("mem:tree", { id })).tree ?? null,
     exportEvents: async () => {
@@ -23734,8 +23739,9 @@ var evidence = stringType().max(200).describe("YYYY-MM-DD \uC2E4\uC81C\uB85C \uC
 var keywords = stringType().max(300).optional().describe("\uAC80\uC0C9 \uD0A4\uC6CC\uB4DC \u2014 \uC6D0\uBB38\uC5D0 \uC5C6\uB294 \uC720\uC758\uC5B4\xB7\uAD00\uB828\uC5B4\xB7\uD55C/\uC601 \uBCC0\uD615 3~10\uAC1C\uB97C \uC27C\uD45C\uB85C \uAD6C\uBD84. \uB0B4\uC6A9(area\xB7rule\xB7evidence)\uC744 \uC0C8\uB85C \uC4F0\uAC70\uB098 \uACE0\uCE60 \uB54C \uD568\uAED8 \uB0B8\uB2E4");
 var session_id = stringType().optional().describe("SessionStart\uAC00 \uC8FC\uC785\uD55C \uC774 \uC138\uC158 id \u2014 \uC8FC\uC81C \uC790\uB3D9 \uC18C\uC18D\xB7\uC8FC\uC81C \uC2E0\uB8B0\uB3C4\xB7\uC8FC\uC81C \uC6B0\uC120 \uAC80\uC0C9\uC5D0 \uC4F0\uC778\uB2E4");
 var server = new McpServer({ name: "nunchi", version: VERSION });
+var SIMILAR_NEXT = "similar\uC758 \uAC01 \uD6C4\uBCF4\uAC00 \uBC29\uAE08 \uAE30\uB85D\uD55C \uD56D\uBAA9\uACFC \uC5B4\uB5A4 \uAD00\uACC4\uC778\uC9C0 \uBCF4\uACE0 \uC870\uCE58\uD55C\uB2E4. " + "\uAC19\uC740 \uC2E0\uD638\uC774\uACE0 \uD6C4\uBCF4\uAC00 \uBBF8\uC2B9\uACA9 \uAD00\uCC30: \uBC29\uAE08 \uAC83\uB3C4 \uAD00\uCC30\uC774\uBA74 nunchi_update(promote, id: \uD6C4\uBCF4, sources: [\uC0C8 id], \uC0C8 \uD56D\uBAA9 \uB0B4\uC6A9), " + "\uBC29\uAE08 \uAC83\uC774 \uBCF4\uC815 \uD56D\uBAA9\xB7\uC791\uC5C5 \uAE30\uB85D\uC774\uBA74 nunchi_update(promote, id: \uD6C4\uBCF4, into: \uC0C8 id). " + "\uAC19\uC740 \uC2E0\uD638\uC774\uACE0 \uBC29\uAE08 \uAC83\uC774 \uAD00\uCC30\xB7\uD6C4\uBCF4\uAC00 \uBCF4\uC815 \uD56D\uBAA9: nunchi_update(promote, id: \uC0C8 id, into: \uD6C4\uBCF4) \uD6C4 confirm(\uD6C4\uBCF4). " + "\uAC19\uC740 \uADDC\uCE59\uC758 \uC911\uBCF5: confirm(\uD6C4\uBCF4) \uD6C4 remove(\uC0C8 id) \u2014 \uBC29\uAE08 \uAC83\uC774 '\uBC8C\uC8FC\uB294 \uAC83'\uC774\uBA74 \uC0AC\uC6A9\uC790\uC5D0\uAC8C \uD655\uC778\uBC1B\uACE0 \uC9C0\uC6B4\uB2E4. " + "\uD6C4\uC18D\xB7\uAD00\uB828: nunchi_update(link, id: \uC0C8 id, refs: [\uD6C4\uBCF4]). \uBB34\uAD00\uD558\uBA74 \uC870\uCE58 \uC5C6\uC74C.";
 server.registerTool("nunchi_record", {
-  description: "\uC608\uCE21 \uC5B4\uAE0B\uB0A8(\uC608\uCE21-\uC2E4\uC81C \uBD88\uC77C\uCE58)\uC744 \uBCF4\uC815 DB\uC5D0 \uC2E0\uADDC \uAE30\uB85D\uD55C\uB2E4. \uACFC\uC789\uC774\uC5C8\uC74C\u2192recommend(kind: level), \uC608\uCE21\uBCF4\uB2E4 \uACB0\uACFC\uAC00 \uC88B\uC558\uC74C\xB7\uC0AC\uC6A9\uC790\uAC00 \uC88B\uB2E4\uACE0 \uD568\u2192recommend(kind: method), \uACFC\uC18C\uC600\uC74C\u2192punish, \uD658\uACBD \uD2B9\uC774\uC0AC\uD56D\u2192env. \uADFC\uAC70\uB294 \uBC18\uB4DC\uC2DC \uC2E4\uC81C \uC0AC\uAC74 1\uC904(YYYY-MM-DD \uD3EC\uD568) \u2014 \uC77C\uBC18\uB860 \uAE08\uC9C0. \uAC19\uC740 \uADDC\uCE59\uC774 \uC774\uBBF8 \uC788\uC73C\uBA74 \uB300\uC2E0 nunchi_update(confirm)\uB97C \uC4F8 \uAC83. \uC644\uACB0\uB41C \uC791\uC5C5\uC758 \uD50C\uB808\uC774\uBD81\uC740 section: task\uB85C \uAE30\uB85D\uD55C\uB2E4 \u2014 area='[\uC791\uC5C5\uC720\uD615: \uC0C1\uD669]', rule='\uC811\uADFC: \uC808\uCC28 / \uC8FC\uC758: \uD568\uC815', evidence='YYYY-MM-DD \uACB0\uACFC 1\uC904'. \uC720\uC0AC task \uD56D\uBAA9\uC774 \uC774\uBBF8 \uC788\uC73C\uBA74 record \uB300\uC2E0 nunchi_update(edit \uAD50\uC815 / confirm \uC7AC\uD655\uC778). \uD655\uC2E0\uC774 \uC5C6\uB294 \uC5B4\uAE0B\uB0A8 \uC758\uC2EC\uC740 section: observe\uB85C \uAD00\uCC30\uB9CC \uB0A8\uAE34\uB2E4(\uBD80\uB2F4 \uC5C6\uC74C, \uC790\uB3D9 \uD68C\uC218 \uC81C\uC678) \u2014 \uAD00\uB828 \uAE30\uC874 \uD56D\uBAA9\uC774 \uC788\uC73C\uBA74 parent\uB85C \uACC4\uBCF4\uB97C \uC5F0\uACB0\uD55C\uB2E4.",
+  description: "\uC608\uCE21 \uC5B4\uAE0B\uB0A8(\uC608\uCE21-\uC2E4\uC81C \uBD88\uC77C\uCE58)\uC744 \uBCF4\uC815 DB\uC5D0 \uC2E0\uADDC \uAE30\uB85D\uD55C\uB2E4. \uACFC\uC789\uC774\uC5C8\uC74C\u2192recommend(kind: level), \uC608\uCE21\uBCF4\uB2E4 \uACB0\uACFC\uAC00 \uC88B\uC558\uC74C\xB7\uC0AC\uC6A9\uC790\uAC00 \uC88B\uB2E4\uACE0 \uD568\u2192recommend(kind: method), \uACFC\uC18C\uC600\uC74C\u2192punish, \uD658\uACBD \uD2B9\uC774\uC0AC\uD56D\u2192env. \uADFC\uAC70\uB294 \uBC18\uB4DC\uC2DC \uC2E4\uC81C \uC0AC\uAC74 1\uC904(YYYY-MM-DD \uD3EC\uD568) \u2014 \uC77C\uBC18\uB860 \uAE08\uC9C0. \uAC19\uC740 \uADDC\uCE59\uC774 \uC774\uBBF8 \uC788\uC73C\uBA74 \uB300\uC2E0 nunchi_update(confirm)\uB97C \uC4F8 \uAC83. \uC644\uACB0\uB41C \uC791\uC5C5\uC758 \uD50C\uB808\uC774\uBD81\uC740 section: task\uB85C \uAE30\uB85D\uD55C\uB2E4 \u2014 area='[\uC791\uC5C5\uC720\uD615: \uC0C1\uD669]', rule='\uC811\uADFC: \uC808\uCC28 / \uC8FC\uC758: \uD568\uC815', evidence='YYYY-MM-DD \uACB0\uACFC 1\uC904'. \uC720\uC0AC task \uD56D\uBAA9\uC774 \uC774\uBBF8 \uC788\uC73C\uBA74 record \uB300\uC2E0 nunchi_update(edit \uAD50\uC815 / confirm \uC7AC\uD655\uC778). \uD655\uC2E0\uC774 \uC5C6\uB294 \uC5B4\uAE0B\uB0A8 \uC758\uC2EC\uC740 section: observe\uB85C \uAD00\uCC30\uB9CC \uB0A8\uAE34\uB2E4(\uBD80\uB2F4 \uC5C6\uC74C, \uC790\uB3D9 \uD68C\uC218 \uC81C\uC678) \u2014 \uAD00\uB828 \uAE30\uC874 \uD56D\uBAA9\uC774 \uC788\uC73C\uBA74 parent\uB85C \uACC4\uBCF4\uB97C \uC5F0\uACB0\uD55C\uB2E4. \uC751\uB2F5\uC5D0 similar(area\uAC00 \uBE44\uC2B7\uD55C \uAE30\uC874 \uD56D\uBAA9, \uAD00\uCC30 \uD3EC\uD568)\uAC00 \uC624\uBA74 next \uC548\uB0B4\uB300\uB85C \uC2B9\uACA9\xB7\uC5F0\uACB0\uD55C\uB2E4.",
   inputSchema: {
     section,
     area,
@@ -23748,13 +23754,20 @@ server.registerTool("nunchi_record", {
   }
 }, async ({ session_id: sessionId, ...a }) => {
   try {
-    return ok({ id: await (await mem()).add({ ...a, sessionId }) });
+    const { id, similar } = await (await mem()).record({ ...a, sessionId });
+    if (!similar.length)
+      return ok({ id });
+    return ok({
+      id,
+      similar: similar.map(({ id, section, kind, confidence, area, rule }) => ({ id, section, kind, confidence, area, rule })),
+      next: SIMILAR_NEXT
+    });
   } catch (e) {
     return fail(e);
   }
 });
 server.registerTool("nunchi_update", {
-  description: "\uAE30\uC874 \uD56D\uBAA9 \uAC31\uC2E0. confirm=\uC7AC\uD655\uC778(\uC2E0\uB8B0\uB3C4 +1, \uB0A0\uC9DC \uAC31\uC2E0 \u2014 task\uB294 \uB2E4\uB978 \uC791\uC5C5\uC5D0\uC11C \uD50C\uB808\uC774\uBD81\uC744 \uB2E4\uC2DC \uC368\uC11C \uADF8\uB300\uB85C \uC720\uD6A8\uD588\uC744 \uB54C), reverse=\uBC18\uC804 \uADDC\uCE59('\uAD8C\uC7A5(\uAC15\uB3C4)'\uC744 \uB530\uB974\uB2E4 \uC0AC\uACE0 \u2192 punish\uB85C \uC774\uB3D9+\uC2E0\uB8B0\uB3C4 1 \uB9AC\uC14B+\uADFC\uAC70 \uAD50\uCCB4, evidence \uD544\uC218, recommend\xB7level \uC804\uC6A9 \u2014 \uBC29\uBC95 \uAE30\uB85D(method)\uACFC task\uB294 edit\xB7remove), edit=\uD544\uB4DC \uC218\uC815(task \uD50C\uB808\uC774\uBD81 \uC808\uCC28 \uAD50\uC815\uB3C4 edit \u2014 \uC808\uCC28\uB97C \uACE0\uCE58\uBA74 \uC2E0\uB8B0\uB3C4\uB294 1\uB85C \uB3CC\uC544\uAC04\uB2E4. \uC2E0\uB8B0\uB3C4\uB294 confirm\uC73C\uB85C\uB9CC \uC624\uB978\uB2E4), remove=\uC815\uC81C \uC0AD\uC81C('\uBC8C\uC8FC\uB294 \uAC83'\uC740 \uC0AC\uC6A9\uC790 \uD655\uC778 \uC5C6\uC774 \uC0AD\uC81C \uAE08\uC9C0), promote=\uAD00\uCC30 \uC2B9\uACA9(id=\uB300\uD45C \uAD00\uCC30, sources\uB85C \uCD94\uAC00 \uAD00\uCC30, \uC0C8 \uD56D\uBAA9\uC758 section/area/rule/evidence \uD544\uC218 \u2014 \uCD9C\uCC98\uAC00 \uACC4\uBCF4\uB85C \uBCF4\uC874\uB41C\uB2E4), link=\uC790\uC720 \uCC38\uC870 \uC5F0\uACB0(refs \uD544\uC218).",
+  description: "\uAE30\uC874 \uD56D\uBAA9 \uAC31\uC2E0. confirm=\uC7AC\uD655\uC778(\uC2E0\uB8B0\uB3C4 +1, \uB0A0\uC9DC \uAC31\uC2E0 \u2014 task\uB294 \uB2E4\uB978 \uC791\uC5C5\uC5D0\uC11C \uD50C\uB808\uC774\uBD81\uC744 \uB2E4\uC2DC \uC368\uC11C \uADF8\uB300\uB85C \uC720\uD6A8\uD588\uC744 \uB54C), reverse=\uBC18\uC804 \uADDC\uCE59('\uAD8C\uC7A5(\uAC15\uB3C4)'\uC744 \uB530\uB974\uB2E4 \uC0AC\uACE0 \u2192 punish\uB85C \uC774\uB3D9+\uC2E0\uB8B0\uB3C4 1 \uB9AC\uC14B+\uADFC\uAC70 \uAD50\uCCB4, evidence \uD544\uC218, recommend\xB7level \uC804\uC6A9 \u2014 \uBC29\uBC95 \uAE30\uB85D(method)\uACFC task\uB294 edit\xB7remove), edit=\uD544\uB4DC \uC218\uC815(task \uD50C\uB808\uC774\uBD81 \uC808\uCC28 \uAD50\uC815\uB3C4 edit \u2014 \uC808\uCC28\uB97C \uACE0\uCE58\uBA74 \uC2E0\uB8B0\uB3C4\uB294 1\uB85C \uB3CC\uC544\uAC04\uB2E4. \uC2E0\uB8B0\uB3C4\uB294 confirm\uC73C\uB85C\uB9CC \uC624\uB978\uB2E4), remove=\uC815\uC81C \uC0AD\uC81C('\uBC8C\uC8FC\uB294 \uAC83'\uC740 \uC0AC\uC6A9\uC790 \uD655\uC778 \uC5C6\uC774 \uC0AD\uC81C \uAE08\uC9C0), promote=\uAD00\uCC30 \uC2B9\uACA9(id=\uB300\uD45C \uAD00\uCC30, sources\uB85C \uCD94\uAC00 \uAD00\uCC30, \uC0C8 \uD56D\uBAA9\uC758 section/area/rule/evidence \uD544\uC218 \u2014 \uCD9C\uCC98\uAC00 \uACC4\uBCF4\uB85C \uBCF4\uC874\uB41C\uB2E4. into\uB97C \uC8FC\uBA74 \uC0C8 \uD56D\uBAA9\uC744 \uB9CC\uB4E4\uC9C0 \uC54A\uACE0 \uAE30\uC874 \uD56D\uBAA9\uC73C\uB85C \uD761\uC218\uD55C\uB2E4 \u2014 \uC774\uBBF8 \uAE30\uB85D\uD55C \uD56D\uBAA9\uACFC \uAC19\uC740 \uC2E0\uD638\uC758 \uAD00\uCC30\uC744 \uBB36\uC744 \uB54C, section \uB4F1 \uBD88\uD544\uC694), link=\uC790\uC720 \uCC38\uC870 \uC5F0\uACB0(refs \uD544\uC218).",
   inputSchema: {
     id: numberType().int(),
     action: enumType(["confirm", "reverse", "edit", "remove", "promote", "link"]),
@@ -23766,9 +23779,10 @@ server.registerTool("nunchi_update", {
     keywords,
     sources: arrayType(numberType().int()).optional().describe("promote \uC2DC \uCD94\uAC00 \uADFC\uAC70 \uAD00\uCC30 id\uB4E4"),
     refs: arrayType(numberType().int()).optional().describe("link \uC2DC \uCC38\uC870 \uD56D\uBAA9 id\uB4E4"),
+    into: numberType().int().optional().describe("promote \uC2DC \uD761\uC218\uD560 \uAE30\uC874 \uD56D\uBAA9 id \u2014 \uC0C8 \uD56D\uBAA9\uC744 \uB9CC\uB4E4\uC9C0 \uC54A\uACE0 \uAD00\uCC30(id\xB7sources)\uC758 \uACC4\uBCF4\uB9CC \uADF8 \uD56D\uBAA9\uC5D0 \uAC74\uB2E4"),
     session_id: session_id.describe("SessionStart\uAC00 \uC8FC\uC785\uD55C \uC774 \uC138\uC158 id \u2014 confirm\uC5D0\uC11C\uB9CC \uC4F0\uC778\uB2E4(\uC8FC\uC81C \uC2E0\uB8B0\uB3C4 +1)")
   }
-}, async ({ id, action, sources, refs, session_id: sessionId, ...f }) => {
+}, async ({ id, action, sources, refs, into, session_id: sessionId, ...f }) => {
   try {
     const m = await mem();
     if (action === "confirm")
@@ -23776,6 +23790,8 @@ server.registerTool("nunchi_update", {
     if (action === "remove")
       return ok({ removed: await m.remove(id) });
     if (action === "promote") {
+      if (into !== undefined)
+        return ok({ updated: await m.promoteInto([id, ...sources ?? []], into) });
       if (!f.section || !f.area || !f.rule || !f.evidence)
         return fail("promote\uC5D0\uB294 \uC0C8 \uD56D\uBAA9\uC758 section/area/rule/evidence\uAC00 \uD544\uC218\uB2E4");
       return ok({

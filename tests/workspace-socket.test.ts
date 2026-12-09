@@ -249,6 +249,24 @@ test("ws:changed broadcast / 잘못된 sessionId 거부", async () => {
   });
 }, 30000);
 
+test("link·흡수 승격도 ws:changed를 방송한다 (대시보드 관계 줄 갱신)", async () => {
+  await withServer(async ({ mem, raw }) => {
+    let n = 0;
+    raw.on("ws:changed", () => n++);
+    // 같은 소켓의 메시지는 순서가 지켜진다 — 왕복 한 번이면 그 전의 방송은 모두 도착해 있다
+    const settled = async () => { await raw.call("ws:board"); return n; };
+    const a = await mem.add(env("규칙 A"));
+    const b = await mem.add(env("규칙 B"));
+    const o = await mem.add({ section: "observe", area: "[환경: 의심]", rule: "r", evidence: "e" });
+    const before = await settled();
+    expect(await mem.link(a, [b])).toBe(true);
+    const afterLink = await settled();
+    expect(afterLink).toBe(before + 1);
+    expect(await mem.promoteInto([o], a)).toBe(true);
+    expect(await settled()).toBe(afterLink + 1);
+  });
+}, 30000);
+
 test("mem:update confirm: 잘못된 sessionId는 confirm 적용 전에 거부 (반쯤 적용 금지)", async () => {
   await withServer(async ({ mem, raw }) => {
     const m = await mem.add(env("규칙"));

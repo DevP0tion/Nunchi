@@ -66,11 +66,20 @@ const session_id = z
 
 const server = new McpServer({ name: "nunchi", version: VERSION });
 
+/** 유사 후보가 있을 때만 nunchi_record 응답에 싣는 조치 안내 — SKILL.md "기록 응답의 유사 후보" 표의 요약 */
+const SIMILAR_NEXT =
+  "similar의 각 후보가 방금 기록한 항목과 어떤 관계인지 보고 조치한다. " +
+  "같은 신호이고 후보가 미승격 관찰: 방금 것도 관찰이면 nunchi_update(promote, id: 후보, sources: [새 id], 새 항목 내용), " +
+  "방금 것이 보정 항목·작업 기록이면 nunchi_update(promote, id: 후보, into: 새 id). " +
+  "같은 신호이고 방금 것이 관찰·후보가 보정 항목: nunchi_update(promote, id: 새 id, into: 후보) 후 confirm(후보). " +
+  "같은 규칙의 중복: confirm(후보) 후 remove(새 id) — 방금 것이 '벌주는 것'이면 사용자에게 확인받고 지운다. " +
+  "후속·관련: nunchi_update(link, id: 새 id, refs: [후보]). 무관하면 조치 없음.";
+
 server.registerTool(
   "nunchi_record",
   {
     description:
-      "예측 어긋남(예측-실제 불일치)을 보정 DB에 신규 기록한다. 과잉이었음→recommend(kind: level), 예측보다 결과가 좋았음·사용자가 좋다고 함→recommend(kind: method), 과소였음→punish, 환경 특이사항→env. 근거는 반드시 실제 사건 1줄(YYYY-MM-DD 포함) — 일반론 금지. 같은 규칙이 이미 있으면 대신 nunchi_update(confirm)를 쓸 것. 완결된 작업의 플레이북은 section: task로 기록한다 — area='[작업유형: 상황]', rule='접근: 절차 / 주의: 함정', evidence='YYYY-MM-DD 결과 1줄'. 유사 task 항목이 이미 있으면 record 대신 nunchi_update(edit 교정 / confirm 재확인). 확신이 없는 어긋남 의심은 section: observe로 관찰만 남긴다(부담 없음, 자동 회수 제외) — 관련 기존 항목이 있으면 parent로 계보를 연결한다.",
+      "예측 어긋남(예측-실제 불일치)을 보정 DB에 신규 기록한다. 과잉이었음→recommend(kind: level), 예측보다 결과가 좋았음·사용자가 좋다고 함→recommend(kind: method), 과소였음→punish, 환경 특이사항→env. 근거는 반드시 실제 사건 1줄(YYYY-MM-DD 포함) — 일반론 금지. 같은 규칙이 이미 있으면 대신 nunchi_update(confirm)를 쓸 것. 완결된 작업의 플레이북은 section: task로 기록한다 — area='[작업유형: 상황]', rule='접근: 절차 / 주의: 함정', evidence='YYYY-MM-DD 결과 1줄'. 유사 task 항목이 이미 있으면 record 대신 nunchi_update(edit 교정 / confirm 재확인). 확신이 없는 어긋남 의심은 section: observe로 관찰만 남긴다(부담 없음, 자동 회수 제외) — 관련 기존 항목이 있으면 parent로 계보를 연결한다. 응답에 similar(area가 비슷한 기존 항목, 관찰 포함)가 오면 next 안내대로 승격·연결한다.",
     inputSchema: {
       section,
       area,
@@ -85,7 +94,14 @@ server.registerTool(
   },
   async ({ session_id: sessionId, ...a }) => {
     try {
-      return ok({ id: await (await mem()).add({ ...a, sessionId }) });
+      const { id, similar } = await (await mem()).record({ ...a, sessionId });
+      if (!similar.length) return ok({ id });
+      return ok({
+        id,
+        // id, section이 맨 앞 — 주기 점검 훅(stop-check의 scan)이 도구 결과에서 `"id":N,"section":"task"`를 찾아 작업 기록 id로 기억한다
+        similar: similar.map(({ id, section, kind, confidence, area, rule }) => ({ id, section, kind, confidence, area, rule })),
+        next: SIMILAR_NEXT,
+      });
     } catch (e) {
       return fail(e);
     }
@@ -96,7 +112,7 @@ server.registerTool(
   "nunchi_update",
   {
     description:
-      "기존 항목 갱신. confirm=재확인(신뢰도 +1, 날짜 갱신 — task는 다른 작업에서 플레이북을 다시 써서 그대로 유효했을 때), reverse=반전 규칙('권장(강도)'을 따르다 사고 → punish로 이동+신뢰도 1 리셋+근거 교체, evidence 필수, recommend·level 전용 — 방법 기록(method)과 task는 edit·remove), edit=필드 수정(task 플레이북 절차 교정도 edit — 절차를 고치면 신뢰도는 1로 돌아간다. 신뢰도는 confirm으로만 오른다), remove=정제 삭제('벌주는 것'은 사용자 확인 없이 삭제 금지), promote=관찰 승격(id=대표 관찰, sources로 추가 관찰, 새 항목의 section/area/rule/evidence 필수 — 출처가 계보로 보존된다), link=자유 참조 연결(refs 필수).",
+      "기존 항목 갱신. confirm=재확인(신뢰도 +1, 날짜 갱신 — task는 다른 작업에서 플레이북을 다시 써서 그대로 유효했을 때), reverse=반전 규칙('권장(강도)'을 따르다 사고 → punish로 이동+신뢰도 1 리셋+근거 교체, evidence 필수, recommend·level 전용 — 방법 기록(method)과 task는 edit·remove), edit=필드 수정(task 플레이북 절차 교정도 edit — 절차를 고치면 신뢰도는 1로 돌아간다. 신뢰도는 confirm으로만 오른다), remove=정제 삭제('벌주는 것'은 사용자 확인 없이 삭제 금지), promote=관찰 승격(id=대표 관찰, sources로 추가 관찰, 새 항목의 section/area/rule/evidence 필수 — 출처가 계보로 보존된다. into를 주면 새 항목을 만들지 않고 기존 항목으로 흡수한다 — 이미 기록한 항목과 같은 신호의 관찰을 묶을 때, section 등 불필요), link=자유 참조 연결(refs 필수).",
     inputSchema: {
       id: z.number().int(),
       action: z.enum(["confirm", "reverse", "edit", "remove", "promote", "link"]),
@@ -108,15 +124,18 @@ server.registerTool(
       keywords,
       sources: z.array(z.number().int()).optional().describe("promote 시 추가 근거 관찰 id들"),
       refs: z.array(z.number().int()).optional().describe("link 시 참조 항목 id들"),
+      into: z.number().int().optional()
+        .describe("promote 시 흡수할 기존 항목 id — 새 항목을 만들지 않고 관찰(id·sources)의 계보만 그 항목에 건다"),
       session_id: session_id.describe("SessionStart가 주입한 이 세션 id — confirm에서만 쓰인다(주제 신뢰도 +1)"),
     },
   },
-  async ({ id, action, sources, refs, session_id: sessionId, ...f }) => {
+  async ({ id, action, sources, refs, into, session_id: sessionId, ...f }) => {
     try {
       const m = await mem();
       if (action === "confirm") return ok({ updated: await m.update(id, { confirm: true, sessionId }) });
       if (action === "remove") return ok({ removed: await m.remove(id) });
       if (action === "promote") {
+        if (into !== undefined) return ok({ updated: await m.promoteInto([id, ...(sources ?? [])], into) });
         if (!f.section || !f.area || !f.rule || !f.evidence)
           return fail("promote에는 새 항목의 section/area/rule/evidence가 필수다");
         return ok({

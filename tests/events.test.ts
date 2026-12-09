@@ -163,6 +163,49 @@ test("replay: promote/link 이벤트 재현 + exportEvents 전량 반환", () =>
   expect(s.exportEvents().map((e) => e.type)).toEqual(["observe", "promote", "add", "link"]);
 });
 
+// ---- 흡수 승격 (스펙 2026-12-10-similar-candidates-lineage §4.3) ----
+test("promoteInto: 관찰을 기존 항목으로 흡수 — 새 행 없음, 대상 불변, 계보 보존, 잘못된 대상 거부", () => {
+  const { s } = make();
+  const o1 = s.add({ section: "observe", area: "[환경: heredoc 의심]", rule: "r", evidence: "e" });
+  const o2 = s.add({ section: "observe", area: "[환경: heredoc 재발]", rule: "r", evidence: "e" });
+  const t = s.add({ section: "env", area: "[환경: heredoc 백슬래시]", rule: "r", evidence: "2026-12-08" });
+  const before = s.get(t)!;
+  const count = s.list({ withObserve: true }).length;
+  expect(s.promoteInto([o1, o2], t)).toBe(true);
+  expect(s.list({ withObserve: true }).length).toBe(count); // 새 행 없음
+  expect(s.get(t)).toEqual(before);                          // 내용·신뢰도·updated_at 불변
+  expect(s.tree(t)!.sources.map((e) => e.id).sort()).toEqual([o1, o2]);
+  expect(s.tree(o1)!.promotedTo?.id).toBe(t);
+  expect(() => s.promoteInto([o1], t)).toThrow();    // 이미 승격됨
+  expect(() => s.promoteInto([], t)).toThrow();      // 출처 없음
+  const o3 = s.add({ section: "observe", area: "[x]", rule: "r", evidence: "e" });
+  const o4 = s.add({ section: "observe", area: "[y]", rule: "r", evidence: "e" });
+  const t2 = s.add({ section: "punish", area: "[z]", rule: "r", evidence: "e" });
+  expect(() => s.promoteInto([o3], 9999)).toThrow(); // 대상 없음
+  expect(() => s.promoteInto([o3], o4)).toThrow();   // 대상이 관찰
+  expect(() => s.promoteInto([t2], t)).toThrow();    // 출처가 관찰 아님
+  expect(() => s.promoteInto([9999], t)).toThrow();  // 출처 없음(id)
+  expect(s.tree(o3)!.promotedTo).toBe(null);         // 거부된 호출은 아무것도 남기지 않는다
+});
+
+test("replay: 흡수 승격 이벤트 — INSERT 없이 promoted_to만, 전 행 동일", () => {
+  const { db, s } = make();
+  const t = s.add({ section: "env", area: "[a: 확정]", rule: "r", evidence: "e" });
+  const o = s.add({ section: "observe", area: "[a: 의심]", rule: "r", evidence: "e" });
+  s.promoteInto([o], t);
+  s.confirm(t);
+  const snap = () => JSON.stringify(db.query(
+    `SELECT id, section, area, rule, evidence, confidence, kind, promoted_to, refs, updated_at FROM memory ORDER BY id`).all());
+  const before = snap();
+  rebuildDerived(db);
+  expect(snap()).toBe(before);
+  expect(s.tree(o)!.promotedTo?.id).toBe(t);
+  const ev = s.exportEvents().find((e) => e.type === "promote")!;
+  expect(ev.entry_id).toBe(t);
+  expect(JSON.parse(ev.payload)).toEqual({ sources: [o], into: true });
+  expect(s.exportEvents().map((e) => e.type)).toEqual(["add", "observe", "promote", "confirm"]);
+});
+
 // ---- v0.13.5 forgive → recommend(권장) 이관 ----
 const kw = (db: Database, id: number) =>
   (db.query(`SELECT keywords FROM memory WHERE id = ?`).get(id) as { keywords: string }).keywords;

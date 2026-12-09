@@ -4293,9 +4293,14 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
   return {
     doc: async () => (await req("mem:doc")).doc ?? null,
     add: async (e) => (await req("mem:add", e)).id,
+    record: async (e) => {
+      const r = await req("mem:add", e);
+      return { id: r.id, similar: r.similar ?? [] };
+    },
     update: async (id, fields) => (await req("mem:update", { id, ...fields })).updated,
     remove: async (id) => (await req("mem:remove", { id })).removed,
     promote: async (sources, e) => (await req("mem:promote", { ...e, sources })).id,
+    promoteInto: async (sources, target) => (await req("mem:promote", { sources, into: target })).updated,
     link: async (id, refs) => (await req("mem:update", { id, link: refs })).updated,
     tree: async (id) => (await req("mem:tree", { id })).tree ?? null,
     exportEvents: async () => {

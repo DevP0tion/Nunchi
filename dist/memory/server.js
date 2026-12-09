@@ -17270,6 +17270,11 @@ function rebuildDerived(db) {
         case "add":
         case "observe":
         case "promote":
+          if (ev.type === "promote" && p.into) {
+            for (const sid of p.sources ?? [])
+              db.run(`UPDATE memory SET promoted_to = ? WHERE id = ?`, [ev.entry_id, sid]);
+            break;
+          }
           ins.run(ev.entry_id, p.section, p.area, p.rule, p.evidence, p.confidence ?? 1, fixKind(p.section, p.kind), ev.ts);
           if (ev.type === "promote")
             for (const sid of p.sources ?? [])
@@ -17369,6 +17374,7 @@ function createMemoryStore(db) {
   const parentEvStmt = db.prepare(`SELECT parent_id FROM events WHERE entry_id = ? AND type IN ('add','observe')
      ORDER BY seq DESC LIMIT 1`);
   const allStmt = db.prepare(`SELECT ${COLS} FROM memory WHERE id != ? AND section != 'observe' ORDER BY updated_at DESC`);
+  const simStmt = db.prepare(`SELECT ${COLS} FROM memory WHERE id != ? AND promoted_to IS NULL ORDER BY updated_at DESC`);
   const exportStmt = db.prepare(`SELECT seq, ts, type, entry_id, parent_id, refs, payload FROM events ORDER BY seq`);
   const domainOf = (area) => /^\[([^:\]]+)/.exec(area)?.[1]?.trim() ?? null;
   return {
@@ -17572,6 +17578,30 @@ function createMemoryStore(db) {
         return id;
       })();
     },
+    promoteInto(sources, target) {
+      if (!sources.length)
+        throw new Error("promote\uC5D0\uB294 \uADFC\uAC70 \uAD00\uCC30 id\uAC00 1\uAC1C \uC774\uC0C1 \uD544\uC694\uD558\uB2E4");
+      return db.transaction(() => {
+        const t = getStmt.get(target);
+        if (!t)
+          throw new Error(`\uB300\uC0C1 #${target} \uC5C6\uC74C`);
+        if (t.section === "observe")
+          throw new Error(`\uB300\uC0C1 #${target}\uC740 \uAD00\uCC30\uC774\uB2E4 \u2014 \uAD00\uCC30\uB07C\uB9AC\uB294 promote(sources)\uB85C \uBB36\uB294\uB2E4`);
+        for (const sid of sources) {
+          const cur = getStmt.get(sid);
+          if (!cur)
+            throw new Error(`\uAD00\uCC30 #${sid} \uC5C6\uC74C`);
+          if (cur.section !== "observe")
+            throw new Error(`#${sid}\uB294 \uAD00\uCC30(observe)\uC774 \uC544\uB2C8\uB2E4 (${cur.section})`);
+          if (cur.promoted_to != null)
+            throw new Error(`#${sid}\uB294 \uC774\uBBF8 #${cur.promoted_to}\uB85C \uC2B9\uACA9\uB428`);
+        }
+        for (const sid of sources)
+          promoteMark.run(target, sid);
+        logEvent("promote", target, { sources, into: true });
+        return true;
+      })();
+    },
     link(id, refIds) {
       return db.transaction(() => {
         const cur = getStmt.get(id);
@@ -17588,6 +17618,14 @@ function createMemoryStore(db) {
         logEvent("link", id, { refs: clean }, null, clean);
         return true;
       })();
+    },
+    similar(id, limit = 3) {
+      const cur = getStmt.get(id);
+      if (!cur)
+        return [];
+      const words = [...new Set(promptTokens(cur.area, 12).map(stem))];
+      const hit = (q, area) => /^[A-Za-z]{2,3}$/.test(q) ? new RegExp(`(?<![A-Za-z0-9])${q}(?![A-Za-z0-9])`, "i").test(area) : area.toLowerCase().includes(q.toLowerCase());
+      return simStmt.all(id).map((e) => ({ e, n: words.filter((q) => hit(q, e.area)).length })).filter((x) => x.n >= 2).sort((a, b) => b.n - a.n).slice(0, limit).map((x) => x.e);
     },
     tree(id) {
       const row = getStmt.get(id);
@@ -18034,10 +18072,22 @@ if (import.meta.main) {
         changed();
         if (!submitKeywords(id, p.keywords) && model && p.section !== "observe")
           scheduleEnrich(id);
-        return { id };
+        let similar = [];
+        try {
+          similar = store.similar(id);
+        } catch (e) {
+          console.error(`[${ts()}] similar #${id} \uC2E4\uD328 \u2014 \uAE30\uB85D\uC740 \uC720\uC9C0`, e);
+        }
+        return { id, similar };
       })(ack));
-      socket.on("mem:promote", (p, ack) => handle(`mem:promote [${p.area}]`, () => {
-        const id = store.promote((Array.isArray(p.sources) ? p.sources : []).map(Number), {
+      socket.on("mem:promote", (p, ack) => handle(`mem:promote ${p.into != null ? `\u2192 #${p.into}` : `[${p.area}]`}`, () => {
+        const sources = (Array.isArray(p.sources) ? p.sources : []).map(Number);
+        if (p.into != null) {
+          const updated = store.promoteInto(sources, Number(p.into));
+          changed();
+          return { id: Number(p.into), updated };
+        }
+        const id = store.promote(sources, {
           section: sec(p.section),
           area: String(p.area),
           rule: String(p.rule),
@@ -18066,8 +18116,11 @@ if (import.meta.main) {
           changed();
           return { updated };
         }
-        if (Array.isArray(p.link))
-          return { updated: store.link(id, p.link.map(Number)) };
+        if (Array.isArray(p.link)) {
+          const updated = store.link(id, p.link.map(Number));
+          changed();
+          return { updated };
+        }
         if (p.reverse) {
           if (p.evidence === undefined)
             throw new Error("reverse\uC5D0\uB294 evidence(\uC0C8 \uC0AC\uAC74 1\uC904)\uAC00 \uD544\uC694\uD558\uB2E4");

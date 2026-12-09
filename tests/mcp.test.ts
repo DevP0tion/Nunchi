@@ -179,6 +179,25 @@ test(
       const ce = await call(12, "nunchi_update", { id: envId, action: "edit", confidence: 9, rule: "BOM 주의 (PowerShell 5.1)" });
       const after = JSON.parse((await call(13, "nunchi_list", { ids: [envId] })).result!.content[0].text).rows[0];
       expect([ce.result?.isError ?? false, after.confidence, after.rule]).toEqual([false, 1, "BOM 주의 (PowerShell 5.1)"]);
+      // 7) 기록 응답의 유사 후보 → 흡수 승격 (스펙 2026-12-10-similar-candidates-lineage)
+      const so = JSON.parse((await call(20, "nunchi_record", {
+        section: "observe", area: "[환경: Bash 도구 heredoc 안 문자열]", rule: "백슬래시가 줄어드는 듯", evidence: "2026-12-10 의심",
+      })).result!.content[0].text);
+      expect(["similar" in so, "next" in so]).toEqual([false, false]); // 후보가 없으면 키 자체가 없다
+      const seText = (await call(21, "nunchi_record", {
+        section: "env", area: "[Bash 도구: heredoc 스크립트의 백슬래시]", rule: "Write 도구로 만든다", evidence: "2026-12-10 확인",
+      })).result!.content[0].text;
+      const se = JSON.parse(seText);
+      expect(se.similar.map((e: { id: number }) => e.id)).toEqual([so.id]); // 기본 검색이 빼는 관찰도 후보에 나온다
+      expect(["evidence" in se.similar[0], typeof se.next]).toEqual([false, "string"]);
+      // 주기 점검 훅(stop-check의 scan)이 도구 결과에서 `"id":N,"section":"task"`를 찾는다 — 필드가 id, section 순으로 시작해야 한다
+      expect(seText).toContain(`"similar":[{"id":${so.id},"section":"observe"`);
+      const into = await call(22, "nunchi_update", { id: so.id, action: "promote", into: se.id });
+      expect(JSON.parse(into.result!.content[0].text)).toEqual({ updated: true });
+      const intoTree = JSON.parse((await call(23, "nunchi_list", { tree: se.id })).result!.content[0].text).tree;
+      expect(intoTree.sources.map((e: { id: number }) => e.id)).toEqual([so.id]);
+      // 관찰이 아닌 항목은 흡수할 수 없다
+      expect((await call(24, "nunchi_update", { id: se.id, action: "promote", into: prId })).result?.isError).toBe(true);
       // 도구 스키마: section enum에 forgive 없음·recommend 있음
       send({ jsonrpc: "2.0", id: 11, method: "tools/list" });
       await proc.stdin.flush();

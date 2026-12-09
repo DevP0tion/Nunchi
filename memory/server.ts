@@ -25,6 +25,7 @@ import {
   importLegacyDoc,
   renderMemoryDoc,
   validKeywords,
+  type MemoryEntry,
   type NewMemoryEntry,
 } from "./store.ts";
 import { createTopicStore, sessionLabel, type SessionRow } from "./topics.ts";
@@ -319,13 +320,27 @@ if (import.meta.main) {
         changed();
         // 기록 모델이 낸 키워드가 있으면 그대로 쓴다. 없을 때만 CLI 보강 — 관찰은 자동 회수 제외라 보강하지 않는다
         if (!submitKeywords(id, p.keywords) && model && p.section !== "observe") scheduleEnrich(id);
-        return { id };
+        // 유사 후보 — 기록은 이미 끝났다. 후보 계산이 실패해도 기록 응답을 막지 않는다
+        let similar: MemoryEntry[] = [];
+        try {
+          similar = store.similar(id);
+        } catch (e) {
+          console.error(`[${ts()}] similar #${id} 실패 — 기록은 유지`, e);
+        }
+        return { id, similar };
       })(ack)
     );
     socket.on("mem:promote", (p, ack) =>
-      handle(`mem:promote [${p.area}]`, () => {
+      handle(`mem:promote ${p.into != null ? `→ #${p.into}` : `[${p.area}]`}`, () => {
+        const sources = (Array.isArray(p.sources) ? p.sources : []).map(Number);
+        // into: 기존 항목으로 흡수 승격 — 새 행을 만들지 않는다
+        if (p.into != null) {
+          const updated = store.promoteInto(sources, Number(p.into));
+          changed();
+          return { id: Number(p.into), updated };
+        }
         const id = store.promote(
-          (Array.isArray(p.sources) ? p.sources : []).map(Number),
+          sources,
           {
             section: sec(p.section), area: String(p.area), rule: String(p.rule),
             evidence: String(p.evidence),
@@ -357,8 +372,11 @@ if (import.meta.main) {
           changed();
           return { updated };
         }
-        if (Array.isArray(p.link))
-          return { updated: store.link(id, p.link.map(Number)) };
+        if (Array.isArray(p.link)) {
+          const updated = store.link(id, p.link.map(Number));
+          changed(); // 열려 있는 대시보드가 새 참조를 바로 그린다
+          return { updated };
+        }
         if (p.reverse) {
           // reverse는 store가 권장(level) 전용을 검증한다 (method·env·punish·task 대상은 throw)
           if (p.evidence === undefined) throw new Error("reverse에는 evidence(새 사건 1줄)가 필요하다");

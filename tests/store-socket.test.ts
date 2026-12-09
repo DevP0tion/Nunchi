@@ -138,6 +138,36 @@ test(
   20000
 );
 
+test(
+  "record: 유사 후보(관찰 포함) 반환, add 반환형 유지, promoteInto 왕복",
+  async () => {
+    const A = mkdtempSync(join(tmpdir(), "nunchi-sim-"));
+    await assignFreePort(A);
+    const mem = await connectMemory(A);
+    try {
+      const o = await mem.add({ section: "observe", area: "[환경: Bash 도구 heredoc 안 문자열]", rule: "r", evidence: "e" });
+      expect(typeof o).toBe("number"); // add 반환형 유지
+      const r = await mem.record({ section: "env", area: "[Bash 도구: heredoc 스크립트의 백슬래시]", rule: "r", evidence: "e" });
+      expect(r.similar.map((e) => e.id)).toEqual([o]); // 기본 검색이 빼는 관찰도 후보에 나온다
+      const none = await mem.record({ section: "env", area: "[배포: 무관한 영역]", rule: "r", evidence: "e" });
+      expect(none.similar).toEqual([]);
+      // 흡수 승격: 새 행 없이 관찰의 계보만 기존 항목에 건다
+      expect(await mem.promoteInto([o], r.id)).toBe(true);
+      expect((await mem.tree(r.id))!.sources.map((e) => e.id)).toEqual([o]);
+      expect((await mem.tree(o))!.promotedTo?.id).toBe(r.id);
+      expect((await mem.list({ withObserve: true })).length).toBe(3);
+      await expect(mem.promoteInto([o], r.id)).rejects.toThrow(); // 이미 승격됨
+      // 승격된 관찰은 다음 기록의 후보에서 빠지고, 승격 대상이 나온다
+      const again = await mem.record({ section: "env", area: "[Bash 도구: heredoc 백슬래시 재발]", rule: "r", evidence: "e" });
+      expect(again.similar.map((e) => e.id)).toEqual([r.id]);
+    } finally {
+      await mem.shutdown();
+      await rmProject(A);
+    }
+  },
+  20000
+);
+
 test("noSpawn: 서버 미기동이면 스폰하지 않고 즉시 실패", async () => {
   const A = mkdtempSync(join(tmpdir(), "nunchi-ns-"));
   await assignFreePort(A); // 빈 포트 배정 — 서버 없음

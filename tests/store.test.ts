@@ -444,3 +444,35 @@ test("renderMemoryDoc: recommend 섹션 제목 '권장 (이렇게 한다)'", () 
   s.add({ section: "recommend", ...base });
   expect(renderMemoryDoc(s, "p")).toContain("## 권장 (이렇게 한다)");
 });
+
+// ---- 기록 시 유사 후보 (스펙 2026-12-10-similar-candidates-lineage §4.1) ----
+test("similar: area 단어 2개 이상 일치 — 관찰 포함, 1개 일치·자기 자신·승격된 관찰 제외", () => {
+  const s = makeStore();
+  const obs = s.add({ section: "observe", area: "[환경: Bash 도구 heredoc 안 python 문자열]", rule: "r", evidence: "e" });
+  const one = s.add({ section: "env", area: "[Windows: 한글 파일 PowerShell 도구 수정]", rule: "r", evidence: "e" }); // '도구' 1개만 겹침
+  const neu = s.add({ section: "env", area: "[Bash 도구: heredoc으로 쓴 스크립트의 백슬래시]", rule: "r", evidence: "e" });
+  expect(s.similar(neu).map((e) => e.id)).toEqual([obs]);
+  expect(s.similar(one)).toEqual([]);
+  expect(s.similar(9999)).toEqual([]);
+  // 조사만 다른 같은 단어(스크립트·스크립트의)는 한 번만 센다 — 한 단어로 2개를 채우지 못한다
+  const dup = s.add({ section: "env", area: "[배포: 스크립트 스크립트의 권한]", rule: "r", evidence: "e" });
+  expect(s.similar(dup)).toEqual([]);
+  // 승격된 관찰은 후보에서 빠진다 (승격 대상이 대신 후보가 된다 — 여기선 area가 달라 안 걸린다)
+  const o2 = s.add({ section: "observe", area: "[환경: Bash 도구 heredoc 줄바꿈]", rule: "r", evidence: "e" });
+  expect(s.similar(neu).map((e) => e.id).sort()).toEqual([obs, o2].sort());
+  s.promote([o2], { section: "env", area: "[배포: 무관한 영역]", rule: "r", evidence: "e" });
+  expect(s.similar(neu).map((e) => e.id)).toEqual([obs]);
+});
+
+test("similar: 2~3글자 영문은 단어 경계로만, 일치 수 많은 순, 최대 3건", () => {
+  const s = makeStore();
+  const a = s.add({ section: "task", area: "[릴리스: dev main 브랜치 동기화]", rule: "r", evidence: "e" });
+  // dev는 단어 경계라 불일치, main(4글자)은 부분 일치 → 1개뿐이라 후보 아님
+  s.add({ section: "env", area: "[개발환경: devtools mainframe 설정]", rule: "r", evidence: "e" });
+  const three = s.add({ section: "env", area: "[브랜치: dev main 동기화 충돌]", rule: "r", evidence: "e" });
+  const two = s.add({ section: "env", area: "[브랜치: dev 에서 main 머지]", rule: "r", evidence: "e" });
+  expect(s.similar(a).map((e) => e.id)).toEqual([three, two]);
+  for (let i = 0; i < 4; i++) s.add({ section: "env", area: `[브랜치: dev main 건 ${i}]`, rule: "r", evidence: "e" });
+  expect(s.similar(a).length).toBe(3);
+  expect(s.similar(a)[0].id).toBe(three); // 일치 수가 가장 많은 항목이 먼저
+});
