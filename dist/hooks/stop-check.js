@@ -179,7 +179,7 @@ var sessionId = String(input.session_id || "unknown").replace(/[^\w-]/g, "");
 var stateDir = join2(tmpdir(), "nunchi");
 var statePath = join2(stateDir, `${sessionId}.json`);
 var interval = () => ({ count: 0, edits: 0, commit: false, taskRec: false, calRec: false, injected: {}, updated: [] });
-var state = { ...interval(), offset: 0, taskIds: [] };
+var state = { ...interval(), offset: 0, taskIds: [], sub: {} };
 try {
   state = { ...state, ...JSON.parse(readFileSync2(statePath, "utf8")) };
 } catch {}
@@ -251,19 +251,30 @@ function scan(text) {
   }
   state.taskIds = [...new Set(state.taskIds)];
 }
-try {
-  const fd = openSync(String(input.transcript_path), "r");
+function readNew(path, from) {
+  const fd = openSync(path, "r");
   try {
     const size = fstatSync(fd).size;
-    const from = size < state.offset ? 0 : state.offset;
+    if (size < from)
+      from = 0;
     const buf = Buffer.alloc(size - from);
     readSync(fd, buf, 0, buf.length, from);
     const end = buf.lastIndexOf(10) + 1;
     scan(buf.subarray(0, end).toString("utf8"));
-    state.offset = from + end;
+    return from + end;
   } finally {
     closeSync(fd);
   }
+}
+var transcript = String(input.transcript_path);
+try {
+  state.offset = readNew(transcript, state.offset);
+} catch {}
+try {
+  const dir = join2(transcript.replace(/\.jsonl$/, ""), "subagents");
+  for (const f of readdirSync(dir))
+    if (f.endsWith(".jsonl"))
+      state.sub[f] = readNew(join2(dir, f), state.sub[f] ?? 0);
 } catch {}
 state.count += 1;
 var work = state.commit || state.edits >= EDIT_THRESHOLD;

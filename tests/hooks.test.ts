@@ -328,6 +328,15 @@ test(
       const found = JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t",
         content: [{ type: "text", text: JSON.stringify({ rows: [{ id: 31, section: "task", area: "[릴리스: 배포]" }] }) }] }] } }) + "\n";
       expect(await stop(found, toolUseLine(UPD, { id: 31, action: "confirm" }), commit)).toBe("");
+      // 서브에이전트의 커밋·기록도 센다 (<transcript>/subagents/agent-*.jsonl) — 다음 턴에 다시 세지 않는다
+      stop = session();
+      const sub = join(dir, `s${n}`, "subagents");
+      mkdirSync(sub, { recursive: true });
+      writeFileSync(join(sub, "agent-a.jsonl"), commit);
+      expect(await stop()).toContain("커밋·푸시 뒤");
+      expect(await stop()).toBe("");
+      appendFileSync(join(sub, "agent-a.jsonl"), toolUseLine(REC, { section: "task" }) + commit);
+      expect(await stop()).toBe("");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
