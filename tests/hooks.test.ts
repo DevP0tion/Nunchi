@@ -248,7 +248,7 @@ const toolUseLine = (name: string) =>
   JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t", name, input: {} }] } }) + "\n";
 
 test(
-  "stop-check: N턴째에 점검 강제, 구간 내 이 세션의 기록이 있으면 생략",
+  "stop-check: N턴째에 점검, 구간 내 이 세션의 기록이 있으면 생략",
   async () => {
     const dir = mkdtempSync(join(tmpdir(), "nunchi-hook-stop-"));
     const transcript = join(dir, "session.jsonl");
@@ -361,7 +361,7 @@ test(
       expect(ss).toContain("'권장(방법)'이 틀렸으면 edit·remove");
       const sa = JSON.parse(await runHook("subagent-start.ts", dir, { agent_type: "general-purpose" })).hookSpecificOutput.additionalContext as string;
       expect(sa).toContain("[확정 규칙 — '벌주는 것'·'권장(방법)' 신뢰도 높음(3+). 항상 지킨다]");
-      // 매 메시지 주입: level은 보정 쿼터로 회수, 라벨 강도
+      // 매 메시지 주입: level은 보정 쿼터로 불러옴, 라벨 강도
       const up = JSON.parse(await runHook("user-prompt-submit.ts", dir, { prompt: "오타 수정 리뷰" })).hookSpecificOutput.additionalContext as string;
       expect(up).toContain("[권장·강도·신뢰도3]");
       expect(up).not.toContain("[권장·방법"); // method 3+는 코어라 excludeCore로 제외

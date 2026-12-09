@@ -78,7 +78,7 @@ test("search: 다중 쿼리 OR-병합, 중복 제거, limit", () => {
   const a = s.add({ section: "punish", area: "[배포: CI]", rule: "배포 전 캐시 키 확인", evidence: "2026-06-12 배포 실패" });
   const b = s.add({ section: "recommend", area: "[테스트: 스크립트]", rule: "일회성 스크립트 테스트 생략", evidence: "2026-06-20 과잉" });
   s.add({ section: "env", area: "[윈도우: 인코딩]", rule: "BOM 주의", evidence: "2026-06-25 파싱 실패" });
-  // "배포"(2글자→LIKE), "테스트 생략"(FTS) 두 쿼리가 서로 다른 항목을 회수
+  // "배포"(2글자→LIKE), "테스트 생략"(FTS) 두 쿼리가 서로 다른 항목을 찾음
   const rows = s.search(["배포", "테스트 생략"], { limit: 5 });
   expect(rows.map((r) => r.id).sort()).toEqual([a, b].sort());
   // 같은 항목을 두 쿼리가 맞혀도 1건
@@ -96,7 +96,7 @@ test("search: sections 배열 필터와 excludeCore", () => {
   expect(s.search(["배포"], { limit: 9, excludeCore: true }).map((r) => r.id).sort()).toEqual([low, task].sort());
   // 단일 섹션 배열
   expect(s.search(["배포"], { limit: 9, sections: ["task"] }).map((r) => r.id)).toEqual([task]);
-  // 다중 섹션 배열 — task 제외 (보정 회수 쿼터 경로)
+  // 다중 섹션 배열 — task 제외 (보정 불러오기 쿼터 경로)
   expect(s.search(["배포"], { limit: 9, sections: ["punish", "recommend", "env"] }).map((r) => r.id).sort()).toEqual([core, low].sort());
   expect(s.search(["배포"], { limit: 9, sections: ["env"] }).length).toBe(0);
 });

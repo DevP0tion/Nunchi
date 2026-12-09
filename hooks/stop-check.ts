@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // nunchi Stop hook (Bun)
 // 매 응답 종료 시 카운트를 올리고, CHECK_EVERY 턴마다 한 번
-// "이번 구간에 예측 어긋남이 있었나?" 점검을 강제한다 (decision: block).
+// "이번 구간에 추론 어긋남이 있었나?" 점검을 하게 한다 (decision: block).
 // - stop_hook_active 가드로 무한 루프 방지
 // - 구간 내에 이 세션이 보정 DB에 기록했으면 점검 생략 (중복 잔소리 방지)
 import { closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -101,12 +101,12 @@ if (block) {
       decision: "block",
       reason:
         `[nunchi] 주기 점검(${CHECK_EVERY}턴): ` +
-        `(A) 이번 구간에 예측과 실제가 어긋난 경우가 있었는가? (1) 과잉 대응 (2) 과소 대응 (3) 환경 특이사항 (4) 예측보다 좋았던 접근·사용자가 좋다고 한 방식(→ 권장·method) — ` +
+        `(A) 이번 구간에 추론과 실제 결과가 어긋난 경우가 있었는가? (1) 과잉 대응 (2) 과소 대응 (3) 환경 특이사항 (4) 추론보다 결과가 좋았던 접근·사용자가 좋다고 한 방식(→ 권장·method) — ` +
         `있었다면 nunchi_record(신규) 또는 nunchi_update(action: confirm 재확인 / '권장(강도)'을 따르다 사고 → reverse, '권장(방법)'이 틀렸으면 edit·remove). ` +
         `(B) 이번 구간에 완결된 작업(산출물이 남는 요청 단위)이 있는가? — ` +
         `있다면 유사 task 항목을 검색해 nunchi_update(edit 절차 교정 / confirm 재확인), 없으면 nunchi_record(section: task)로 기록. ` +
-        `(C) 확신은 없지만 과잉/과소가 의심된 순간이 있었는가? — ` +
-        `있다면 nunchi_record(section: observe)로 관찰만 남길 것 (자동 회수 제외 — 부담 없음, 반복되면 promote로 승격). ` +
+        `(C) 검증되지는 않았지만 과잉/과소가 의심된 순간이 있었는가? — ` +
+        `있다면 nunchi_record(section: observe)로 관찰만 남길 것 (자동 불러오기 제외 — 부담 없음, 반복되면 promote로 승격). ` +
         `셋 다 없었다면 "보정·작업 특이사항 없음" 한 줄만 답하고 종료할 것.`,
     })
   );

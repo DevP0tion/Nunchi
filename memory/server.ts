@@ -291,7 +291,7 @@ if (import.meta.main) {
         } as NewMemoryEntry & { parent?: number });
         if (tid != null) topics.link(tid, [id]);
         changed();
-        // 관찰은 자동 회수 제외 대상 — 보강 비용을 쓰지 않는다 (승격 시 promote가 보강)
+        // 관찰은 자동 불러오기 제외 대상 — 보강 비용을 쓰지 않는다 (승격 시 promote가 보강)
         if (model && p.section !== "observe") void enrich(id);
         return { id };
       })(ack)

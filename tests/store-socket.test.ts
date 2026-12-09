@@ -105,7 +105,7 @@ test(
     try {
       const o1 = await mem.add({ section: "observe", area: "[ship: 의심]", rule: "PR 과잉 의심", evidence: "2026-07-20" });
       const o2 = await mem.add({ section: "observe", area: "[ship: 의심]", rule: "PR 과잉 재발", evidence: "2026-07-24" });
-      // 관찰은 기본 회수·목록에서 제외
+      // 관찰은 기본 불러오기·목록에서 제외
       expect((await mem.search(["의심"])).length).toBe(0);
       expect((await mem.list({})).length).toBe(0);
       expect((await mem.list({ section: "observe" })).length).toBe(2);
