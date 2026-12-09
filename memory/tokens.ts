@@ -30,16 +30,17 @@ export function stripHandoff(typed: string): string {
 }
 
 /** 자동 주입용 검색 단어 — 절대 경로·URL과 기능어를 뺀 뒤 등장 순으로 max개.
- *  ASCII는 4글자 이상만 (the·and·one·mem 같은 3글자가 trigram 부분 문자열로 아무 데나 걸린다).
- *  2글자 영문(UI·PR·DB)은 남긴다 — store.search(strict)가 단어 경계로만 일치시킨다 */
+ *  2~3글자 영문(UI·PR·git·mcp)은 남긴다 — store.search(strict)가 단어 경계로만 일치시킨다. 그 밖의 짧은 ASCII(숫자 등)는 뺀다.
+ *  3글자 영문은 맨 뒤로 보낸다: 등장 순에 두면 fix·the·two가 창을 채워 뒤의 도메인어를 밀어낸다 (평가 세트 25/50 → 23/49) */
 export function promptTokens(prompt: string, max = 8): string[] {
   const text = prompt.replace(/https?:\/\/\S+/g, " ").replace(/[A-Za-z]:[\\/][^\s`'")\]]*/g, " ");
   return [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2))]
     .filter((t) => {
       const s = stem(t);
       if (STOP_KO.has(s) || STOP_KO.has(t)) return false;
-      return !ASCII.test(s) || s.length >= 4 || /^[A-Za-z]{2}$/.test(s);
+      return !ASCII.test(s) || s.length >= 4 || /^[A-Za-z]{2,3}$/.test(s);
     })
+    .sort((a, b) => +/^[A-Za-z]{3}$/.test(a) - +/^[A-Za-z]{3}$/.test(b))
     .slice(0, max);
 }
 

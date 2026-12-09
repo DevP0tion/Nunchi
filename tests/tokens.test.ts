@@ -3,11 +3,12 @@
 import { expect, test } from "bun:test";
 import { promptTokens, skipsSearch, stem } from "../memory/tokens.ts";
 
-test("promptTokens: 경로·URL·기능어·짧은 영문을 빼고 등장 순 8개", () => {
+test("promptTokens: 경로·URL·기능어·숫자를 빼고 등장 순 8개, 3글자 영문은 맨 뒤로", () => {
   expect(promptTokens("the dev 서버를 C:\\Users\\me\\proj 에서 다시 띄우고 https://example.com/a 확인해줘 UI도"))
-    .toEqual(["서버를", "띄우고", "확인해줘", "UI도"]);
-  // 4글자 이상 영문은 남긴다. 숫자·3글자 이하 영문은 뺀다
-  expect(promptTokens("nunchi 0.14 릴리스 npm run build")).toEqual(["nunchi", "릴리스", "build"]);
+    .toEqual(["서버를", "띄우고", "확인해줘", "UI도", "the", "dev"]);
+  // 3글자 영문(git·mcp·api)은 창의 남는 자리만 쓴다 — 앞에 두면 fix·the·two가 뒤의 도메인어를 밀어낸다
+  expect(promptTokens("nunchi 0.14 릴리스 npm run build")).toEqual(["nunchi", "릴리스", "build", "npm", "run"]);
+  expect(promptTokens("fix the two bugs 가나 다라 마바 사아 자차 카타 파하")).toEqual(["bugs", "가나", "다라", "마바", "사아", "자차", "카타", "파하"]);
   expect(promptTokens("가나 다라 마바 사아 자차 카타 파하 거너 더러 머버")).toHaveLength(8);
   expect(stem("서버를")).toBe("서버");
 });

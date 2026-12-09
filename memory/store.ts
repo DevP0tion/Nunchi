@@ -549,6 +549,7 @@ export function createMemoryStore(db: Database) {
      *  strict(훅 자동 주입): 2글자 영문(PR·UI·DB)은 영어 단어 속 부분 문자열에 다 걸리므로 단어 경계로만
      *  일치시키고(그 밖의 2글자 ASCII는 버린다), 2글자 단어 하나만 걸린 항목은 근거가 약해 뺀다 —
      *  3글자 이상 단어(또는 경계 일치한 2글자 영문)나 단어 둘이 걸려야 한다.
+     *  3글자 영문(git·mcp·dev)도 단어 경계로만 일치시키고 보조 단어로만 센다 — 흔해서(git이 항목 절반에 걸린다) 혼자서는 올리지 못한다.
      *  작업 기록은 area(작업 유형)에 걸린 단어가 있어야 한다 — 본문이 길어 일반어가 어딘가에 걸리기 쉽다.
      *  모델 쿼리 확장(nunchi_search)과 훅 자동 주입이 공유하는 유일한 검색 경로 */
     search(
@@ -568,8 +569,9 @@ export function createMemoryStore(db: Database) {
       for (const q of words) {
         const long = [...q].length >= 3;
         const ascii2 = Boolean(opts.strict) && !long && /^[\x00-\x7f]+$/.test(q);
-        if (ascii2 && !/^[A-Za-z]{2}$/.test(q)) continue;
-        const word = ascii2 ? new RegExp(`(?<![A-Za-z0-9])${q}(?![A-Za-z0-9])`, "i") : null;
+        const short = Boolean(opts.strict) && /^[A-Za-z]{2,3}$/.test(q);
+        if (ascii2 && !short) continue;
+        const word = short ? new RegExp(`(?<![A-Za-z0-9])${q}(?![A-Za-z0-9])`, "i") : null;
         let rows: (MemoryEntry & { rank?: number })[] = [];
         if (long) {
           try {
@@ -598,7 +600,7 @@ export function createMemoryStore(db: Database) {
             ...r,
             rank: Math.min(r.rank ?? pseudo++, prev?.rank ?? Infinity),
             hits: (prev?.hits ?? 0) + 1,
-            long: long || ascii2 || (prev?.long ?? false),
+            long: (long && !(short && q.length === 3)) || ascii2 || (prev?.long ?? false),
             areaHit: (prev?.areaHit ?? false) || (word ? word.test(r.area) : r.area.toLowerCase().includes(lq)),
           });
         }

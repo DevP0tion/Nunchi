@@ -165,6 +165,11 @@ test("search strict(훅 자동 주입): 2자 ASCII 무시, 2자 단어 하나만
   const g = s.add({ section: "env", area: "[빌드: 안내]", rule: "build guide는 릴리스 전에 갱신", evidence: "2026-09-30 누락" });
   expect(s.search(["ui"], { limit: 5, strict: true }).map((r) => r.id)).toEqual([d]);
   expect(s.search(["ui"], { limit: 5 }).map((r) => r.id).sort()).toEqual([d, g].sort());
+  // 3글자 영문도 단어 경계로만 일치하고, 보조 단어다 — 혼자서는 항목을 올리지 못한다 (git은 항목 절반에 걸린다)
+  const m = s.add({ section: "env", area: "[git: 훅]", rule: "푸시 전에 확인", evidence: "2026-09-30 e" });
+  s.add({ section: "env", area: "[검토: 통과]", rule: "legit한 것만 푸시", evidence: "2026-09-30 e" });
+  expect(s.search(["git"], { limit: 5, strict: true })).toEqual([]);
+  expect(s.search(["git", "푸시"], { limit: 5, strict: true }).map((r) => r.id)).toEqual([m]);
 });
 
 test("update: 작업 기록의 rule이 바뀌면 신뢰도 1로 (같은 값 재전송·다른 섹션·다른 필드는 유지), replay 동등", () => {

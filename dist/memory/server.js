@@ -17098,8 +17098,8 @@ function promptTokens(prompt, max = 8) {
     const s = stem(t);
     if (STOP_KO.has(s) || STOP_KO.has(t))
       return false;
-    return !ASCII.test(s) || s.length >= 4 || /^[A-Za-z]{2}$/.test(s);
-  }).slice(0, max);
+    return !ASCII.test(s) || s.length >= 4 || /^[A-Za-z]{2,3}$/.test(s);
+  }).sort((a, b) => +/^[A-Za-z]{3}$/.test(a) - +/^[A-Za-z]{3}$/.test(b)).slice(0, max);
 }
 var WORDING = /(\uD45C\uD604|\uBB38\uAD6C|\uB9D0\uD22C|\uBB38\uC7A5|\uC5B4\uD718|\uB2E8\uC5B4)\S*\s.*?(\uBC14\uAFD4|\uBC14\uAFB8|\uAC1C\uC120|\uACE0\uCCD0|\uB2E4\uB4EC|\uAC80\uC218|\uC81C\uAC70|\uC54C\uB9DE)/s;
 var APPROVAL = new Set("\uB124 \uC608 \uC751 \uADF8\uB798 \uC88B\uC544 \uC88B\uC544\uC694 \uC624\uCF00\uC774 ok okay yes \uC2B9\uC778 \uC9C4\uD589 \uD655\uC815 \uC815\uC0C1 \uACC4\uC18D \uC2DC\uC791 \uD638\uCD9C \uC9C8\uBB38 \uB3C4\uAD6C \uC9C8\uBB38\uB3C4\uAD6C \uACC4\uD68D \uC218\uB9BD \uC791\uC131 \uC124\uACC4 \uC774\uB300\uB85C \uD558\uB418 \uC54C\uACA0\uC5B4 \uB9DE\uC544".split(" "));
@@ -17490,9 +17490,10 @@ function createMemoryStore(db) {
       for (const q of words) {
         const long = [...q].length >= 3;
         const ascii2 = Boolean(opts.strict) && !long && /^[\x00-\x7f]+$/.test(q);
-        if (ascii2 && !/^[A-Za-z]{2}$/.test(q))
+        const short = Boolean(opts.strict) && /^[A-Za-z]{2,3}$/.test(q);
+        if (ascii2 && !short)
           continue;
-        const word = ascii2 ? new RegExp(`(?<![A-Za-z0-9])${q}(?![A-Za-z0-9])`, "i") : null;
+        const word = short ? new RegExp(`(?<![A-Za-z0-9])${q}(?![A-Za-z0-9])`, "i") : null;
         let rows = [];
         if (long) {
           try {
@@ -17519,7 +17520,7 @@ function createMemoryStore(db) {
             ...r,
             rank: Math.min(r.rank ?? pseudo++, prev?.rank ?? Infinity),
             hits: (prev?.hits ?? 0) + 1,
-            long: long || ascii2 || (prev?.long ?? false),
+            long: long && !(short && q.length === 3) || ascii2 || (prev?.long ?? false),
             areaHit: (prev?.areaHit ?? false) || (word ? word.test(r.area) : r.area.toLowerCase().includes(lq))
           });
         }
