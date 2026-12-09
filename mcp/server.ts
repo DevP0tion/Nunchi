@@ -43,14 +43,14 @@ const fail = (e: unknown) => ({
 
 const section = z
   .enum(["punish", "recommend", "env", "task", "observe"])
-  .describe("punish=벌주는 것(반드시 한다), recommend=권장(이렇게 한다 — kind로 강도 권고·방법 기록 구분), env=환경 특이사항, task=작업 기록(완결 작업 플레이북), observe=관찰(확신 없는 예측 어긋남 의심 신호 — 자동 회수 제외, 반복 확인 시 update action: promote로 승격)");
+  .describe("punish=벌주는 것(반드시 한다), recommend=권장(이렇게 한다 — kind로 강도 권고·방법 기록 구분), env=환경 특이사항, task=작업 기록(완결 작업 플레이북), observe=관찰(검증되지 않은 추론 어긋남 의심 신호 — 자동 불러오기 제외, 반복 확인 시 update action: promote로 승격)");
 
 // 필드 길이 상한 — 매 메시지 자동 주입(보정 3 + 작업 2건)이 additionalContext 상한 안에 들도록 기록 시점에 묶는다
 const area = z.string().max(100).describe('"[영역: 짧은 상황 서술]" 형식, 100자 이내');
 const rule = z.string().max(500).describe("무엇을 한다 / 이 수준으로 한다 — 500자 이내");
 const kind = z
   .enum(["level", "method"])
-  .describe("section: recommend일 때 필수로 고른다 — level=강도 권고(과잉이었음: 이 상황에선 이 수준으로 한다), method=방법 기록(예측보다 결과가 좋았던 접근·사용자가 좋다고 한 방식: 이렇게 한다)");
+  .describe("section: recommend일 때 필수로 고른다 — level=강도 권고(과잉이었음: 이 상황에선 이 수준으로 한다), method=방법 기록(추론보다 결과가 좋았던 접근·사용자가 좋다고 한 방식: 이렇게 한다)");
 const evidence = z.string().max(200).describe("YYYY-MM-DD 실제로 있었던 일 1줄 — 200자 이내");
 
 const session_id = z
@@ -64,7 +64,7 @@ server.registerTool(
   "nunchi_record",
   {
     description:
-      "예측 어긋남(예측-실제 불일치)을 보정 DB에 신규 기록한다. 과잉이었음→recommend(kind: level), 예측보다 결과가 좋았음·사용자가 좋다고 함→recommend(kind: method), 과소였음→punish, 환경 특이사항→env. 근거는 반드시 실제 사건 1줄(YYYY-MM-DD 포함) — 일반론 금지. 같은 규칙이 이미 있으면 대신 nunchi_update(confirm)를 쓸 것. 완결된 작업의 플레이북은 section: task로 기록한다 — area='[작업유형: 상황]', rule='접근: 절차 / 주의: 함정', evidence='YYYY-MM-DD 결과 1줄'. 유사 task 항목이 이미 있으면 record 대신 nunchi_update(edit 교정 / confirm 재확인). 확신이 없는 어긋남 의심은 section: observe로 관찰만 남긴다(부담 없음, 자동 회수 제외) — 관련 기존 항목이 있으면 parent로 계보를 연결한다.",
+      "추론 어긋남(추론-실제 불일치)을 보정 DB에 신규 기록한다. 과잉이었음→recommend(kind: level), 추론보다 결과가 좋았음·사용자가 좋다고 함→recommend(kind: method), 과소였음→punish, 환경 특이사항→env. 근거는 반드시 실제 사건 1줄(YYYY-MM-DD 포함) — 일반론 금지. 같은 규칙이 이미 있으면 대신 nunchi_update(confirm)를 쓸 것. 완결된 작업의 플레이북은 section: task로 기록한다 — area='[작업유형: 상황]', rule='접근: 절차 / 주의: 함정', evidence='YYYY-MM-DD 결과 1줄'. 유사 task 항목이 이미 있으면 record 대신 nunchi_update(edit 교정 / confirm 재확인). 검증되지 않은 어긋남 의심은 section: observe로 관찰만 남긴다(부담 없음, 자동 불러오기 제외) — 관련 기존 항목이 있으면 parent로 계보를 연결한다.",
     inputSchema: {
       section,
       area,
@@ -161,7 +161,7 @@ server.registerTool(
   "nunchi_list",
   {
     description:
-      "보정 항목·작업 기록 전량/필터 조회. 항목 전체가 몇 KB 규모이므로 판단이 중요할 때는 전량을 읽고 인컨텍스트에서 직접 선별하는 것이 가장 정확하다 (recall 100%). section: task로 작업 기록만, section: observe로 관찰만(기본 목록에서는 제외) 조회할 수 있다. tree: id를 지정하면 해당 항목의 관계 트리(승격 계보·도메인 형제·자유 참조)만 반환한다.",
+      "보정 항목·작업 기록 전량/필터 조회. 항목 전체가 몇 KB 규모이므로 추론이 중요할 때는 전량을 읽고 인컨텍스트에서 직접 선별하는 것이 가장 정확하다 (recall 100%). section: task로 작업 기록만, section: observe로 관찰만(기본 목록에서는 제외) 조회할 수 있다. tree: id를 지정하면 해당 항목의 관계 트리(승격 계보·도메인 형제·자유 참조)만 반환한다.",
     inputSchema: {
       section: section.optional(),
       minConfidence: z.number().int().min(1).optional(),

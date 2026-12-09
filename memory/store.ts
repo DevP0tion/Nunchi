@@ -9,7 +9,7 @@ import { existsSync, readFileSync, renameSync } from "node:fs";
 import { applyTopicSchema } from "./topics.ts";
 
 export type MemorySection = "punish" | "recommend" | "env" | "task" | "observe";
-/** 권장 항목의 종류 — level=강도 권고(과잉이었음), method=방법 기록(예측보다 좋았음·사용자가 좋다고 함) */
+/** 권장 항목의 종류 — level=강도 권고(과잉이었음), method=방법 기록(추론보다 결과가 좋았음·사용자가 좋다고 함) */
 export type MemoryKind = "level" | "method";
 
 /** kind 정합성 규칙: recommend만 kind를 가지며, 없으면 level */
@@ -580,7 +580,7 @@ export function createMemoryStore(db: Database) {
       }
       let out = [...best.values()];
       if (opts.strict) out = out.filter((r) => r.long || r.hits >= 2);
-      // 관찰(observe)은 명시 요청 시에만 — 자동 회수(훅)와 기본 검색을 오염시키지 않는다
+      // 관찰(observe)은 명시 요청 시에만 — 자동 불러오기(훅)와 기본 검색을 오염시키지 않는다
       if (opts.sections) out = out.filter((r) => opts.sections!.includes(r.section));
       else out = out.filter((r) => r.section !== "observe");
       if (opts.excludeCore)

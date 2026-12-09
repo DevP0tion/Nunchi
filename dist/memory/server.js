@@ -16255,7 +16255,7 @@ var require_package = __commonJS(function(exports, module) {
 
 // node_modules/socket.io/dist/index.js
 var require_dist2 = __commonJS(function(exports, module) {
-  var __dirname = "C:\\Users\\Potion\\Desktop\\Claude\\workspace\\Nimbalyst\\Nunchi\\node_modules\\socket.io\\dist";
+  var __dirname = "/home/user/Nunchi/node_modules/socket.io/dist";
   var __createBinding = exports && exports.__createBinding || (Object.create ? function(o, m, k, k2) {
     if (k2 === undefined)
       k2 = k;
