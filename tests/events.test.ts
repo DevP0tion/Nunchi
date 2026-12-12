@@ -94,7 +94,7 @@ test("replay는 keywords(파생 보강)를 보존한다", () => {
     .toBe("동의어, synonym");
 });
 
-test("관찰 레인: 기본 회수(search/list)·코어에서 제외, 명시 요청 시 조회", () => {
+test("관찰 레인: 기본 불러오기(search/list)·코어에서 제외, 명시 요청 시 조회", () => {
   const { s } = make();
   const o = s.add({ section: "observe", area: "[검증: 과잉 의심]", rule: "검증 과잉이었을 수도", evidence: "2026-07-24 의심", confidence: 3 });
   s.add({ section: "punish", area: "[검증: 확정]", rule: "검증 생략 금지", evidence: "2026-07-24", confidence: 3 });

@@ -43,7 +43,7 @@ const fail = (e: unknown) => ({
 
 const section = z
   .enum(["punish", "recommend", "env", "task", "observe"])
-  .describe("punish=벌주는 것(반드시 한다), recommend=권장(이렇게 한다 — kind로 강도 권고·방법 기록 구분), env=환경 특이사항, task=작업 기록(완결 작업 플레이북), observe=관찰(확신 없는 판단 어긋남 의심 신호 — 자동 회수 제외, 반복 확인 시 update action: promote로 승격)");
+  .describe("punish=벌주는 것(반드시 한다), recommend=권장(이렇게 한다 — kind로 강도 권고·방법 기록 구분), env=환경 특이사항, task=작업 기록(완결 작업 플레이북), observe=관찰(검증되지 않은 판단 어긋남 의심 신호 — 자동 불러오기 제외, 반복 확인 시 update action: promote로 승격)");
 
 // 필드 길이 상한 — 매 메시지 자동 주입(보정 3 + 작업 2건)이 additionalContext 상한 안에 들도록 기록 시점에 묶는다
 const area = z.string().max(100).describe('"[영역: 짧은 상황 서술]" 형식, 100자 이내');
@@ -79,7 +79,7 @@ server.registerTool(
   "nunchi_record",
   {
     description:
-      "판단 어긋남(에이전트의 판단과 실제 결과의 불일치)을 보정 DB에 신규 기록한다. 과잉이었음→recommend(kind: level), 판단보다 결과가 좋았음·사용자가 좋다고 함→recommend(kind: method), 과소였음→punish, 환경 특이사항→env. 근거는 반드시 실제 사건 1줄(YYYY-MM-DD 포함) — 일반론 금지. 같은 규칙이 이미 있으면 대신 nunchi_update(confirm)를 쓸 것. 완결된 작업의 플레이북은 section: task로 기록한다 — area='[작업유형: 상황]', rule='접근: 절차 / 주의: 함정', evidence='YYYY-MM-DD 결과 1줄'. 유사 task 항목이 이미 있으면 record 대신 nunchi_update(edit 교정 / confirm 재확인). 확신이 없는 어긋남 의심은 section: observe로 관찰만 남긴다(부담 없음, 자동 회수 제외) — 관련 기존 항목이 있으면 parent로 계보를 연결한다. 응답에 similar(area가 비슷한 기존 항목, 관찰 포함)가 오면 next 안내대로 승격·연결한다.",
+      "판단 어긋남(에이전트의 판단과 실제 결과의 불일치)을 보정 DB에 신규 기록한다. 과잉이었음→recommend(kind: level), 판단보다 결과가 좋았음·사용자가 좋다고 함→recommend(kind: method), 과소였음→punish, 환경 특이사항→env. 근거는 반드시 실제 사건 1줄(YYYY-MM-DD 포함) — 일반론 금지. 같은 규칙이 이미 있으면 대신 nunchi_update(confirm)를 쓸 것. 완결된 작업의 플레이북은 section: task로 기록한다 — area='[작업유형: 상황]', rule='접근: 절차 / 주의: 함정', evidence='YYYY-MM-DD 결과 1줄'. 유사 task 항목이 이미 있으면 record 대신 nunchi_update(edit 교정 / confirm 재확인). 검증되지 않은 어긋남 의심은 section: observe로 관찰만 남긴다(부담 없음, 자동 불러오기 제외) — 관련 기존 항목이 있으면 parent로 계보를 연결한다. 응답에 similar(area가 비슷한 기존 항목, 관찰 포함)가 오면 next 안내대로 승격·연결한다.",
     inputSchema: {
       section,
       area,

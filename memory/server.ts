@@ -318,7 +318,7 @@ if (import.meta.main) {
         } as NewMemoryEntry & { parent?: number });
         if (tid != null) topics.link(tid, [id]);
         changed();
-        // 기록 모델이 낸 키워드가 있으면 그대로 쓴다. 없을 때만 CLI 보강 — 관찰은 자동 회수 제외라 보강하지 않는다
+        // 기록 모델이 낸 키워드가 있으면 그대로 쓴다. 없을 때만 CLI 보강 — 관찰은 자동 불러오기 제외라 보강하지 않는다
         if (!submitKeywords(id, p.keywords) && model && p.section !== "observe") scheduleEnrich(id);
         // 유사 후보 — 기록은 이미 끝났다. 후보 계산이 실패해도 기록 응답을 막지 않는다
         let similar: MemoryEntry[] = [];

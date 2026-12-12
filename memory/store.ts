@@ -623,7 +623,7 @@ export function createMemoryStore(db: Database) {
       }
       let out = [...best.values()];
       if (opts.strict) out = out.filter((r) => (r.long || r.hits >= 2) && (r.section !== "task" || r.areaHit));
-      // 관찰(observe)은 명시 요청 시에만 — 자동 회수(훅)와 기본 검색을 오염시키지 않는다
+      // 관찰(observe)은 명시 요청 시에만 — 자동 불러오기(훅)와 기본 검색을 오염시키지 않는다
       if (opts.sections) out = out.filter((r) => opts.sections!.includes(r.section));
       else out = out.filter((r) => r.section !== "observe");
       if (opts.excludeCore)

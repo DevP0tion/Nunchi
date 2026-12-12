@@ -182,8 +182,8 @@ if (block) {
     );
   if (!state.calRec)
     ask.push(
-      `(C) 확신은 없지만 과잉/과소가 의심된 순간이 있었는가? — ` +
-        `있다면 nunchi_record(section: observe)로 관찰만 남길 것 (자동 회수 제외 — 부담 없음, 반복되면 promote로 승격).`
+      `(C) 검증되지는 않았지만 과잉/과소가 의심된 순간이 있었는가? — ` +
+        `있다면 nunchi_record(section: observe)로 관찰만 남길 것 (자동 불러오기 제외 — 부담 없음, 반복되면 promote로 승격).`
     );
   if (pending.length)
     ask.push(
