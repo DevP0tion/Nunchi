@@ -16743,7 +16743,8 @@ function loadConfig(projectDir) {
     port: Number.isFinite(merged.port) ? merged.port : null,
     "external-address": typeof merged["external-address"] === "string" && merged["external-address"].trim() ? merged["external-address"].trim() : null,
     "policy-priority": normalizePriority(merged["policy-priority"]),
-    "check-agent-calls": Number.isInteger(merged["check-agent-calls"]) && merged["check-agent-calls"] >= 0 ? merged["check-agent-calls"] : DEFAULTS["check-agent-calls"]
+    "check-agent-calls": Number.isInteger(merged["check-agent-calls"]) && merged["check-agent-calls"] >= 0 ? merged["check-agent-calls"] : DEFAULTS["check-agent-calls"],
+    "topic-recommend": merged["topic-recommend"] !== false
   };
 }
 function normalizePriority(v) {
@@ -16783,6 +16784,7 @@ var init_config = __esm(() => {
   PLUGIN_ROOT = fileURLToPath(new URL(BUNDLED ? "../../" : "../", import.meta.url));
   DEFAULTS = {
     "check-agent-calls": 4,
+    "topic-recommend": true,
     "auto-start": true,
     path: ".claude/nunchi",
     port: null,
@@ -16893,17 +16895,85 @@ var { Server, Namespace, Socket } = import_dist.default;
 
 // memory/server.ts
 init_config();
-import { existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync5, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "fs";
+import { existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync5, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "fs";
 import { tmpdir } from "os";
-import { basename, extname, join as join4, resolve, sep } from "path";
+import { basename, extname, join as join4, resolve as resolve3, sep } from "path";
 
 // memory/store.ts
-import { existsSync as existsSync2, readFileSync as readFileSync2, renameSync } from "fs";
+import { existsSync as existsSync3, readFileSync as readFileSync2, renameSync } from "fs";
+
+// memory/topics.ts
+import { existsSync as existsSync2 } from "fs";
+import { resolve as resolve2 } from "path";
+
+// memory/paths.ts
+import { isAbsolute as isAbsolute2, resolve } from "path";
+function norm(projectDir, p) {
+  const slashed = p.replace(/\\/g, "/");
+  const abs = isAbsolute2(slashed) ? resolve(slashed) : resolve(projectDir, slashed);
+  const out = abs.replace(/\\/g, "/");
+  return process.platform === "win32" ? out.toLowerCase() : out;
+}
+function inWorkspace(projectDir, folders, filePath) {
+  if (!folders.length)
+    return true;
+  const file = norm(projectDir, filePath);
+  return folders.some((f) => {
+    const folder = norm(projectDir, f);
+    return file === folder || file.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
+  });
+}
+
+// memory/tokens.ts
+var JOSA = /(\uC5D0\uC11C|\uC73C\uB85C|\uC5D0\uAC8C|\uAE4C\uC9C0|\uBD80\uD130|\uCC98\uB7FC|\uBCF4\uB2E4|\uD55C\uD14C|\uC774\uB098|\uC774\uB791|\uD558\uACE0|[\uC740\uB294\uC774\uAC00\uC744\uB97C\uC758\uC5D0\uB3C4\uB9CC\uC640\uACFC\uB85C\uB791])$/;
+var stem = (w) => {
+  const s = w.replace(JOSA, "");
+  return s !== w && [...s].length >= 2 ? s : w;
+};
+var STOP_KO = new Set(("\uC5D0\uC11C \uC73C\uB85C \uC5D0\uAC8C \uAE4C\uC9C0 \uBD80\uD130 \uCC98\uB7FC \uBCF4\uB2E4 \uD558\uACE0 \uAC19\uC740 \uAC19\uC774 \uC54A\uB294 \uC54A\uC740 \uC54A\uACE0 \uC544\uB2C8\uB77C \uC544\uB2C8\uACE0 \uD558\uB294 \uD558\uAC8C \uD574\uC11C \uD574\uC918 \uD574\uC8FC\uC138\uC694 \uD558\uC790 \uD560\uB798 " + "\uC2F6\uC5B4 \uC2F6\uB2E4 \uC788\uB294 \uC788\uB2E4 \uC5C6\uB294 \uC5C6\uB2E4 \uC774\uB7F0 \uADF8\uB7F0 \uC800\uB7F0 \uC5B4\uB5A4 \uC774\uAC83 \uADF8\uAC83 \uC9C0\uAE08 \uD604\uC7AC \uC774\uBC88 \uC774\uC804 \uB2E4\uC74C \uBAA8\uB450 \uC804\uBD80 \uC804\uCCB4 \uC804\uCCB4\uC801 \uC5EC\uC804\uD788 " + "\uADF8\uB798\uC11C \uADF8\uB9AC\uACE0 \uADF8\uB7F0\uB370 \uD558\uC9C0\uB9CC \uB610\uB294 \uD639\uC740 \uD2B9\uD788 \uB2E4\uB978 \uC815\uB3C4 \uB0B4\uAC00 \uC6B0\uB9AC \uC774\uC81C \uC880 \uB354 \uC798 \uB2E4\uC2DC \uBC14\uB85C \uADF8\uB0E5 \uADF8\uB300\uB85C \uAC00\uB2A5 \uAC00\uB2A5\uD560\uAE4C " + "\uB300\uD55C \uC704\uD55C \uD1B5\uD574 \uAD00\uB828 \uACBD\uC6B0 \uBD80\uBD84").split(" "));
+var ASCII = /^[\x00-\x7f]+$/;
+function stripHandoff(typed) {
+  if (!/^Background \(from the session that started this one\):/.test(typed))
+    return typed;
+  return typed.replace(/^.*\n?/, "").replace(/^Task:[ \t]*$/m, " ").split(/\nShared notes folder for this group of sessions/)[0].trim();
+}
+function promptTokens(prompt, max = 8) {
+  const text = prompt.replace(/https?:\/\/\S+/g, " ").replace(/[A-Za-z]:[\\/][^\s`'")\]]*/g, " ");
+  return [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2))].filter((t) => {
+    const s = stem(t);
+    if (STOP_KO.has(s) || STOP_KO.has(t))
+      return false;
+    return !ASCII.test(s) || s.length >= 4 || /^[A-Za-z]{2,3}$/.test(s);
+  }).sort((a, b) => +/^[A-Za-z]{3}$/.test(a) - +/^[A-Za-z]{3}$/.test(b)).slice(0, max);
+}
+var words = (s) => new Set(promptTokens(s, Infinity).map((w) => stem(w).toLowerCase()));
+function similarNames(name, candidates, max = 5) {
+  const flat = (s) => s.replace(/\s+/g, "").toLowerCase();
+  const key = flat(name);
+  const mine = words(name);
+  if (!key)
+    return [];
+  return candidates.filter((n) => flat(n).includes(key) || key.includes(flat(n)) || [...words(n)].some((w) => mine.has(w))).slice(0, max);
+}
+var WORDING = /(\uD45C\uD604|\uBB38\uAD6C|\uB9D0\uD22C|\uBB38\uC7A5|\uC5B4\uD718|\uB2E8\uC5B4)\S*\s.*?(\uBC14\uAFD4|\uBC14\uAFB8|\uAC1C\uC120|\uACE0\uCCD0|\uB2E4\uB4EC|\uAC80\uC218|\uC81C\uAC70|\uC54C\uB9DE)/s;
+var APPROVAL = new Set("\uB124 \uC608 \uC751 \uADF8\uB798 \uC88B\uC544 \uC88B\uC544\uC694 \uC624\uCF00\uC774 ok okay yes \uC2B9\uC778 \uC9C4\uD589 \uD655\uC815 \uC815\uC0C1 \uACC4\uC18D \uC2DC\uC791 \uD638\uCD9C \uC9C8\uBB38 \uB3C4\uAD6C \uC9C8\uBB38\uB3C4\uAD6C \uACC4\uD68D \uC218\uB9BD \uC791\uC131 \uC124\uACC4 \uC774\uB300\uB85C \uD558\uB418 \uC54C\uACA0\uC5B4 \uB9DE\uC544".split(" "));
+function skipsSearch(prompt) {
+  const n = [...prompt].length;
+  if (n <= 150 && WORDING.test(prompt))
+    return true;
+  return n <= 20 && promptTokens(prompt, Infinity).every((w) => APPROVAL.has(w.replace(/(\uC73C\uB85C|\uB85C|\uC744|\uB97C|\uC740|\uB294|\uC774|\uAC00)$/, "")));
+}
 
 // memory/topics.ts
 var SESSION_TTL_HOURS = 24;
-var TOPIC_AREA_MIN = 3;
 var TOPIC_AREA_MAX = 30;
+var TOPIC_DEPTH_MAX = 5;
+var RECOMMEND_NAME = 3;
+var RECOMMEND_DESC = 1;
+var RECOMMEND_HIT = 2;
+var RECOMMEND_FOLDER = 2;
+var RECOMMEND_MIN = 2;
+var RECOMMEND_MAX = 3;
 var NOW = `strftime('%Y-%m-%d %H:%M:%f','now')`;
 function applyTopicSchema(db) {
   db.run(`CREATE TABLE IF NOT EXISTS topics (
@@ -16920,11 +16990,24 @@ function applyTopicSchema(db) {
   db.run(`CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT PRIMARY KEY, title TEXT, first_prompt TEXT NOT NULL DEFAULT '', cwd TEXT,
     topic_id INTEGER, topic_rev INTEGER NOT NULL DEFAULT 0, last_seen TEXT NOT NULL)`);
+  db.run(`CREATE TABLE IF NOT EXISTS session_topics (
+    session_id TEXT NOT NULL, topic_id INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (session_id, topic_id))`);
+  const addColumn = (table, col, ddl) => {
+    if (!db.query(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(col))
+      db.run(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
+  };
+  addColumn("topics", "parent_id", "INTEGER");
+  addColumn("topics", "is_default", "INTEGER NOT NULL DEFAULT 0");
+  addColumn("sessions", "recommend_off", "INTEGER NOT NULL DEFAULT 0");
+  addColumn("sessions", "recommended", "INTEGER NOT NULL DEFAULT 0");
+  db.run(`INSERT OR IGNORE INTO session_topics (session_id, topic_id, at)
+          SELECT session_id, topic_id, last_seen FROM sessions WHERE topic_id IS NOT NULL`);
+  db.run(`UPDATE sessions SET topic_id = NULL WHERE topic_id IS NOT NULL`);
 }
 function sessionLabel(s) {
   return s.title ?? `${s.first_prompt.slice(0, 30)} \xB7 ${s.session_id.slice(0, 4)}`;
 }
-function createTopicStore(db) {
+function createTopicStore(db, projectDir = process.cwd()) {
   applyTopicSchema(db);
   const q = (sql, ...args) => db.prepare(sql).all(...args);
   const one = (sql, ...args) => db.prepare(sql).get(...args);
@@ -16960,24 +17043,88 @@ function createTopicStore(db) {
       throw new Error("\uC8FC\uC81C \uC774\uB984\uC774 \uBE44\uC5B4 \uC788\uB2E4");
     return name;
   };
-  const topicCols = `id, name, description, created_at, updated_at`;
+  const topicCols = `id, name, description, parent_id, is_default, created_at, updated_at`;
   const get = (id) => {
     const r = one(`SELECT ${topicCols} FROM topics WHERE id = ?`, id);
     return r ? withFolders(r) : null;
   };
   const rate = (topicId, memoryId, delta) => one(`UPDATE topic_members SET confidence = max(1, confidence + ?)
        WHERE topic_id = ? AND memory_id = ? RETURNING confidence`, delta, topicId, memoryId)?.confidence ?? null;
-  const session = (id) => one(`SELECT * FROM sessions WHERE session_id = ?`, id);
   const memberSql = `SELECT m.id, m.section, m.area, m.rule, m.evidence, m.confidence, m.kind, m.updated_at,
       tm.confidence AS topic_confidence
     FROM topic_members tm JOIN memory m ON m.id = tm.memory_id WHERE tm.topic_id = ?
     ORDER BY tm.confidence DESC, m.updated_at DESC`;
+  const parents = () => new Map(q(`SELECT id, parent_id FROM topics ORDER BY name`).map((r) => [r.id, r.parent_id]));
+  const chainOf = (id, pm = parents()) => {
+    const out = [];
+    for (let c = id;c != null && pm.has(c) && !out.includes(c); c = pm.get(c))
+      out.unshift(c);
+    return out;
+  };
+  const height = (id, pm) => 1 + Math.max(0, ...[...pm].filter(([, p]) => p === id).map(([c]) => height(c, pm)));
+  const checkParent = (id, parentId) => {
+    if (parentId === null)
+      return;
+    const pm = parents();
+    if (!pm.has(parentId))
+      throw new Error(`\uC0C1\uC704 \uC8FC\uC81C #${parentId} \uC5C6\uC74C`);
+    const up = chainOf(parentId, pm);
+    if (id !== null && up.includes(id))
+      throw new Error("\uC21C\uD658 \u2014 \uC790\uAE30 \uC790\uC2E0\uC774\uB098 \uD558\uC704 \uC8FC\uC81C\uB97C \uC0C1\uC704\uB85C \uC9C0\uC815\uD560 \uC218 \uC5C6\uB2E4");
+    if (up.length + (id === null ? 1 : height(id, pm)) > TOPIC_DEPTH_MAX)
+      throw new Error(`\uC8FC\uC81C \uAE4A\uC774\uB294 ${TOPIC_DEPTH_MAX}\uB2E8\uACC4\uAE4C\uC9C0`);
+  };
+  const setDefault = (id, on) => {
+    if (on === undefined)
+      return;
+    if (on)
+      run(`UPDATE topics SET is_default = 0 WHERE is_default = 1 AND id != ?`, id);
+    run(`UPDATE topics SET is_default = ? WHERE id = ?`, on ? 1 : 0, id);
+  };
+  const defaultTopic = () => one(`SELECT id FROM topics WHERE is_default = 1 ORDER BY id LIMIT 1`)?.id ?? null;
+  const row = (id) => one(`SELECT * FROM sessions WHERE session_id = ?`, id);
+  const applied = (sessionId) => q(`SELECT topic_id FROM session_topics WHERE session_id = ? ORDER BY at, rowid`, sessionId).map((r) => r.topic_id);
+  const primary = (sessionId) => {
+    const pm = parents();
+    let best = null;
+    let depth = 1;
+    for (const t of applied(sessionId)) {
+      const d = chainOf(t, pm).length;
+      if (d >= depth)
+        [best, depth] = [t, d];
+    }
+    return best;
+  };
+  const withPrimary = (r) => ({ ...r, topic_id: primary(r.session_id) });
+  const active = (sessionId) => {
+    const pm = parents();
+    const rank = new Map([...pm.keys()].map((id, i) => [id, i]));
+    const mine = new Set(applied(sessionId));
+    const def = defaultTopic();
+    const ids = new Set([...mine, ...def === null ? [] : [def]].flatMap((t) => chainOf(t, pm)));
+    return [...ids].map((id) => ({ id, applied: mine.has(id), depth: chainOf(id, pm).length, isDefault: id === def })).sort((a, b) => a.depth - b.depth || rank.get(a.id) - rank.get(b.id));
+  };
+  const applyTopics = (sessionId, ids, mode) => db.transaction(() => {
+    for (const t of ids)
+      if (!get(t))
+        throw new Error(`\uC8FC\uC81C #${t} \uC5C6\uC74C`);
+    run(`INSERT INTO sessions (session_id, last_seen) VALUES (?, ${NOW}) ON CONFLICT(session_id) DO NOTHING`, sessionId);
+    if (mode === "replace")
+      run(`DELETE FROM session_topics WHERE session_id = ?`, sessionId);
+    for (const t of ids)
+      if (mode === "remove")
+        run(`DELETE FROM session_topics WHERE session_id = ? AND topic_id = ?`, sessionId, t);
+      else
+        run(`INSERT OR IGNORE INTO session_topics (session_id, topic_id, at) VALUES (?, ?, ${NOW})`, sessionId, t);
+  })();
   return {
     create(t) {
       checkLen(t);
       return dupName(t.name, () => db.transaction(() => {
-        const id = one(`INSERT INTO topics (name, description) VALUES (?, ?) RETURNING id`, cleanName(t.name), t.description ?? "").id;
+        checkParent(null, t.parentId ?? null);
+        const id = one(`INSERT INTO topics (name, description, parent_id) VALUES (?, ?, ?) RETURNING id`, cleanName(t.name), t.description ?? "", t.parentId ?? null).id;
         setFolders(id, t.folders ?? []);
+        setDefault(id, t.isDefault);
         return id;
       })());
     },
@@ -16987,31 +17134,99 @@ function createTopicStore(db) {
         const cur = get(id);
         if (!cur)
           return false;
-        run(`UPDATE topics SET name = ?, description = ?, updated_at = ${NOW} WHERE id = ?`, f.name !== undefined ? cleanName(f.name) : cur.name, f.description ?? cur.description, id);
+        if (f.parentId !== undefined)
+          checkParent(id, f.parentId);
+        run(`UPDATE topics SET name = ?, description = ?, parent_id = ?, updated_at = ${NOW} WHERE id = ?`, f.name !== undefined ? cleanName(f.name) : cur.name, f.description ?? cur.description, f.parentId !== undefined ? f.parentId : cur.parent_id, id);
         if (f.folders)
           setFolders(id, f.folders);
+        setDefault(id, f.isDefault);
         return true;
       })());
     },
     remove(id) {
       return db.transaction(() => {
-        const ids = q(`SELECT session_id FROM sessions WHERE topic_id = ?`, id).map((r) => r.session_id);
-        run(`UPDATE sessions SET topic_id = NULL, topic_rev = topic_rev + 1 WHERE topic_id = ?`, id);
+        const ids = q(`SELECT session_id FROM session_topics WHERE topic_id = ?`, id).map((r) => r.session_id);
+        run(`UPDATE sessions SET topic_rev = topic_rev + 1
+             WHERE session_id IN (SELECT session_id FROM session_topics WHERE topic_id = ?)`, id);
+        run(`UPDATE topics SET parent_id = (SELECT parent_id FROM topics WHERE id = ?) WHERE parent_id = ?`, id, id);
+        run(`DELETE FROM session_topics WHERE topic_id = ?`, id);
         run(`DELETE FROM topic_members WHERE topic_id = ?`, id);
         run(`DELETE FROM topic_folders WHERE topic_id = ?`, id);
         run(`DELETE FROM topics WHERE id = ?`, id);
         return ids;
       })();
     },
+    checkLen,
     get,
     byName(name) {
       const r = one(`SELECT ${topicCols} FROM topics WHERE name = ?`, name.trim());
       return r ? withFolders(r) : null;
     },
     list() {
-      return q(`SELECT ${topicCols}, (SELECT count(*) FROM topic_members WHERE topic_id = topics.id) AS memberCount
-         FROM topics ORDER BY name`).map(withFolders);
+      const rows = q(`SELECT ${topicCols}, (SELECT count(*) FROM topic_members WHERE topic_id = topics.id) AS memberCount
+         FROM topics ORDER BY name`);
+      const ids = new Set(rows.map((r) => r.id));
+      const out = [];
+      const walk = (parent, depth) => {
+        for (const r of rows) {
+          const p = r.parent_id !== null && ids.has(r.parent_id) ? r.parent_id : null;
+          if (p !== parent)
+            continue;
+          out.push({ ...withFolders(r), depth });
+          walk(r.id, depth + 1);
+        }
+      };
+      walk(null, 1);
+      return out;
     },
+    defaultTopic,
+    chain: (id) => chainOf(id),
+    children(id) {
+      return q(`SELECT ${topicCols} FROM topics WHERE parent_id = ? ORDER BY name`, id).map(withFolders);
+    },
+    folderIssues(t) {
+      const paths = t.folders.map((p) => p.trim()).filter(Boolean);
+      const up = t.parentId === null ? [] : chainOf(t.parentId).reverse();
+      const anc = up.map(get).find((x) => x?.folders.length) ?? null;
+      return {
+        missing: paths.filter((p) => !existsSync2(resolve2(projectDir, p))),
+        outside: anc ? paths.filter((p) => !inWorkspace(projectDir, anc.folders, p)) : [],
+        against: anc?.name ?? null
+      };
+    },
+    recommend(p) {
+      const prompt = new Set(p.tokens.map((w) => stem(w).toLowerCase()));
+      const matches = (s) => [...words(s)].some((w) => prompt.has(w));
+      const exclude = new Set(p.exclude ?? []);
+      const tagged = new Map(p.hitIds.length ? q(`SELECT topic_id, count(*) AS n FROM topic_members
+         WHERE memory_id IN (${p.hitIds.map(() => "?").join(", ")}) GROUP BY topic_id`, ...p.hitIds).map((r) => [r.topic_id, r.n]) : []);
+      const found = q(`SELECT ${topicCols} FROM topics ORDER BY name`).map(withFolders).filter((t) => !exclude.has(t.id)).map((t) => {
+        const reasons = [];
+        let score = 0;
+        if (matches(t.name)) {
+          score += RECOMMEND_NAME;
+          reasons.push("\uC774\uB984 \uC77C\uCE58");
+        }
+        if (matches(t.description)) {
+          score += RECOMMEND_DESC;
+          reasons.push("\uC124\uBA85 \uC77C\uCE58");
+        }
+        const n = tagged.get(t.id) ?? 0;
+        if (n) {
+          score += n * RECOMMEND_HIT;
+          reasons.push(`\uAD00\uB828 \uAE30\uC5B5 ${n}\uAC74`);
+        }
+        if (p.cwd && t.folders.length && inWorkspace(projectDir, t.folders, p.cwd)) {
+          score += RECOMMEND_FOLDER;
+          reasons.push("\uCC38\uC870 \uD3F4\uB354");
+        }
+        return { id: t.id, name: t.name, description: t.description, score, reasons };
+      }).filter((c) => c.score >= RECOMMEND_MIN);
+      const pm = parents();
+      const ancestors = new Set(found.flatMap((c) => chainOf(c.id, pm).slice(0, -1)));
+      return found.filter((c) => !ancestors.has(c.id)).sort((a, b) => b.score - a.score).slice(0, RECOMMEND_MAX);
+    },
+    similarNames: (name, max = 5) => similarNames(name, q(`SELECT name FROM topics ORDER BY name`).map((r) => r.name), max),
     link(topicId, memoryIds) {
       return db.transaction(() => {
         if (!get(topicId))
@@ -17037,13 +17252,13 @@ function createTopicStore(db) {
       return q(`SELECT memory_id FROM topic_members WHERE topic_id = ?`, topicId).map((r) => r.memory_id);
     },
     areas(topicId) {
-      return q(memberSql, topicId).filter((m) => m.topic_confidence >= TOPIC_AREA_MIN && m.section !== "observe" && !isCore(m)).slice(0, TOPIC_AREA_MAX).map((m) => ({ id: m.id, area: m.area }));
+      return q(memberSql, topicId).filter((m) => m.section !== "observe" && !isCore(m)).slice(0, TOPIC_AREA_MAX).map((m) => ({ id: m.id, area: m.area }));
     },
     topicsOf(memoryId) {
       return q(`SELECT topic_id FROM topic_members WHERE memory_id = ?`, memoryId).map((r) => r.topic_id);
     },
     registerSession(p) {
-      const created = !session(p.sessionId);
+      const created = !row(p.sessionId);
       run(`INSERT INTO sessions (session_id, title, first_prompt, cwd, last_seen) VALUES (?, ?, ?, ?, ${NOW})
            ON CONFLICT(session_id) DO UPDATE SET
              title = COALESCE(excluded.title, title),
@@ -17053,63 +17268,52 @@ function createTopicStore(db) {
       return created;
     },
     endSession(sessionId) {
+      run(`DELETE FROM session_topics WHERE session_id = ?`, sessionId);
       run(`DELETE FROM sessions WHERE session_id = ?`, sessionId);
     },
+    applyTopics,
     setSessionTopic(sessionId, topicId) {
-      if (topicId !== null && !get(topicId))
-        throw new Error(`\uC8FC\uC81C #${topicId} \uC5C6\uC74C`);
-      run(`INSERT INTO sessions (session_id, topic_id, last_seen) VALUES (?, ?, ${NOW})
-           ON CONFLICT(session_id) DO UPDATE SET topic_id = excluded.topic_id`, sessionId, topicId);
+      applyTopics(sessionId, topicId === null ? [] : [topicId], "replace");
+    },
+    activeTopics: active,
+    primaryTopic: primary,
+    activeMemberIds(sessionId) {
+      const ids = active(sessionId).map((t) => t.id);
+      if (!ids.length)
+        return [];
+      return q(`SELECT DISTINCT memory_id FROM topic_members WHERE topic_id IN (${ids.map(() => "?").join(", ")})`, ...ids).map((r) => r.memory_id);
     },
     bumpRev(sessionId) {
       return one(`UPDATE sessions SET topic_rev = topic_rev + 1 WHERE session_id = ? RETURNING topic_rev`, sessionId)?.topic_rev ?? 0;
     },
-    session,
+    session(id) {
+      const r = row(id);
+      return r && withPrimary(r);
+    },
     sessions() {
-      return q(`SELECT * FROM sessions ORDER BY last_seen DESC`);
+      return q(`SELECT * FROM sessions ORDER BY last_seen DESC`).map(withPrimary);
+    },
+    setRecommendOff(sessionId, off) {
+      run(`UPDATE sessions SET recommend_off = ? WHERE session_id = ?`, off ? 1 : 0, sessionId);
+    },
+    markRecommended(sessionId) {
+      return run(`UPDATE sessions SET recommended = 1 WHERE session_id = ? AND recommended = 0`, sessionId).changes > 0;
     },
     expireSessions(now = new Date) {
       const cutoff = new Date(now.getTime() - SESSION_TTL_HOURS * 3600000).toISOString().replace("T", " ").replace("Z", "");
       const ids = q(`SELECT session_id FROM sessions WHERE last_seen < ?`, cutoff).map((r) => r.session_id);
+      run(`DELETE FROM session_topics WHERE session_id IN (SELECT session_id FROM sessions WHERE last_seen < ?)`, cutoff);
       run(`DELETE FROM sessions WHERE last_seen < ?`, cutoff);
       return ids;
     },
     confirmInTopic(sessionId, memoryId) {
-      const topicId = session(sessionId)?.topic_id;
-      return topicId != null && rate(topicId, memoryId, 1) !== null;
+      let hit = false;
+      for (const t of active(sessionId))
+        if (rate(t.id, memoryId, 1) !== null)
+          hit = true;
+      return hit;
     }
   };
-}
-
-// memory/tokens.ts
-var JOSA = /(\uC5D0\uC11C|\uC73C\uB85C|\uC5D0\uAC8C|\uAE4C\uC9C0|\uBD80\uD130|\uCC98\uB7FC|\uBCF4\uB2E4|\uD55C\uD14C|\uC774\uB098|\uC774\uB791|\uD558\uACE0|[\uC740\uB294\uC774\uAC00\uC744\uB97C\uC758\uC5D0\uB3C4\uB9CC\uC640\uACFC\uB85C\uB791])$/;
-var stem = (w) => {
-  const s = w.replace(JOSA, "");
-  return s !== w && [...s].length >= 2 ? s : w;
-};
-var STOP_KO = new Set(("\uC5D0\uC11C \uC73C\uB85C \uC5D0\uAC8C \uAE4C\uC9C0 \uBD80\uD130 \uCC98\uB7FC \uBCF4\uB2E4 \uD558\uACE0 \uAC19\uC740 \uAC19\uC774 \uC54A\uB294 \uC54A\uC740 \uC54A\uACE0 \uC544\uB2C8\uB77C \uC544\uB2C8\uACE0 \uD558\uB294 \uD558\uAC8C \uD574\uC11C \uD574\uC918 \uD574\uC8FC\uC138\uC694 \uD558\uC790 \uD560\uB798 " + "\uC2F6\uC5B4 \uC2F6\uB2E4 \uC788\uB294 \uC788\uB2E4 \uC5C6\uB294 \uC5C6\uB2E4 \uC774\uB7F0 \uADF8\uB7F0 \uC800\uB7F0 \uC5B4\uB5A4 \uC774\uAC83 \uADF8\uAC83 \uC9C0\uAE08 \uD604\uC7AC \uC774\uBC88 \uC774\uC804 \uB2E4\uC74C \uBAA8\uB450 \uC804\uBD80 \uC804\uCCB4 \uC804\uCCB4\uC801 \uC5EC\uC804\uD788 " + "\uADF8\uB798\uC11C \uADF8\uB9AC\uACE0 \uADF8\uB7F0\uB370 \uD558\uC9C0\uB9CC \uB610\uB294 \uD639\uC740 \uD2B9\uD788 \uB2E4\uB978 \uC815\uB3C4 \uB0B4\uAC00 \uC6B0\uB9AC \uC774\uC81C \uC880 \uB354 \uC798 \uB2E4\uC2DC \uBC14\uB85C \uADF8\uB0E5 \uADF8\uB300\uB85C \uAC00\uB2A5 \uAC00\uB2A5\uD560\uAE4C " + "\uB300\uD55C \uC704\uD55C \uD1B5\uD574 \uAD00\uB828 \uACBD\uC6B0 \uBD80\uBD84").split(" "));
-var ASCII = /^[\x00-\x7f]+$/;
-function stripHandoff(typed) {
-  if (!/^Background \(from the session that started this one\):/.test(typed))
-    return typed;
-  return typed.replace(/^.*\n?/, "").replace(/^Task:[ \t]*$/m, " ").split(/\nShared notes folder for this group of sessions/)[0].trim();
-}
-function promptTokens(prompt, max = 8) {
-  const text = prompt.replace(/https?:\/\/\S+/g, " ").replace(/[A-Za-z]:[\\/][^\s`'")\]]*/g, " ");
-  return [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2))].filter((t) => {
-    const s = stem(t);
-    if (STOP_KO.has(s) || STOP_KO.has(t))
-      return false;
-    return !ASCII.test(s) || s.length >= 4 || /^[A-Za-z]{2,3}$/.test(s);
-  }).sort((a, b) => +/^[A-Za-z]{3}$/.test(a) - +/^[A-Za-z]{3}$/.test(b)).slice(0, max);
-}
-var WORDING = /(\uD45C\uD604|\uBB38\uAD6C|\uB9D0\uD22C|\uBB38\uC7A5|\uC5B4\uD718|\uB2E8\uC5B4)\S*\s.*?(\uBC14\uAFD4|\uBC14\uAFB8|\uAC1C\uC120|\uACE0\uCCD0|\uB2E4\uB4EC|\uAC80\uC218|\uC81C\uAC70|\uC54C\uB9DE)/s;
-var APPROVAL = new Set("\uB124 \uC608 \uC751 \uADF8\uB798 \uC88B\uC544 \uC88B\uC544\uC694 \uC624\uCF00\uC774 ok okay yes \uC2B9\uC778 \uC9C4\uD589 \uD655\uC815 \uC815\uC0C1 \uACC4\uC18D \uC2DC\uC791 \uD638\uCD9C \uC9C8\uBB38 \uB3C4\uAD6C \uC9C8\uBB38\uB3C4\uAD6C \uACC4\uD68D \uC218\uB9BD \uC791\uC131 \uC124\uACC4 \uC774\uB300\uB85C \uD558\uB418 \uC54C\uACA0\uC5B4 \uB9DE\uC544".split(" "));
-function skipsSearch(prompt) {
-  const n = [...prompt].length;
-  if (n <= 150 && WORDING.test(prompt))
-    return true;
-  return n <= 20 && promptTokens(prompt, Infinity).every((w) => APPROVAL.has(w.replace(/(\uC73C\uB85C|\uB85C|\uC744|\uB97C|\uC740|\uB294|\uC774|\uAC00)$/, "")));
 }
 
 // memory/store.ts
@@ -17737,7 +17941,7 @@ function renderMemoryDoc(store, projectName) {
 `;
 }
 function importLegacyDoc(store, docPath) {
-  if (store.stamp() !== null || !existsSync2(docPath))
+  if (store.stamp() !== null || !existsSync3(docPath))
     return null;
   const { entries, skipped } = parseLegacyDoc(readFileSync2(docPath, "utf8"));
   for (const e of entries)
@@ -17841,7 +18045,7 @@ function initMemory(projectDir) {
   const dir = resolveDocDir(projectDir, cfg);
   mkdirSync2(dir, { recursive: true });
   const configPath = join4(dir, MEMORY_CONFIG_FILENAME);
-  if (!existsSync3(configPath)) {
+  if (!existsSync4(configPath)) {
     writeFileSync2(configPath, JSON.stringify(MEMORY_CONFIG_DEFAULTS, null, 2) + `
 `);
   }
@@ -17921,9 +18125,9 @@ if (import.meta.main) {
       let file = "";
       try {
         const pathname = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
-        file = resolve(dashDir, "." + (pathname === "/" ? "/index.html" : pathname));
+        file = resolve3(dashDir, "." + (pathname === "/" ? "/index.html" : pathname));
       } catch {}
-      if (!file.startsWith(dashDir + sep) || !existsSync3(file)) {
+      if (!file.startsWith(dashDir + sep) || !existsSync4(file)) {
         res.writeHead(404).end();
         return;
       }
@@ -17973,7 +18177,7 @@ if (import.meta.main) {
     const imported = importLegacyDoc(store, resolveDocPath(projectDir, pluginCfg));
     if (imported !== null)
       console.log(`[nunchi] calibration.md \uC784\uD3EC\uD2B8: ${imported}\uAC74 \u2192 DB (\uC6D0\uBCF8\uC740 .imported\uB85C \uBCF4\uC874)`);
-    const topics = createTopicStore(db);
+    const topics = createTopicStore(db, projectDir);
     const docDir = resolveDocDir(projectDir, pluginCfg);
     const sid = (v) => {
       const id = String(v ?? "");
@@ -17985,7 +18189,12 @@ if (import.meta.main) {
       const t = topicId === null ? null : topics.get(topicId);
       return t ? { id: t.id, name: t.name, description: t.description, folders: t.folders, areas: topics.areas(t.id) } : null;
     };
+    const topicsState = (sessionId) => topics.activeTopics(sessionId).map(({ id, depth, applied, isDefault }) => ({ ...topicState(id), parentId: topics.get(id).parent_id, depth, applied, isDefault }));
     const withLabel = (s) => ({ ...s, label: sessionLabel(s) });
+    const withIssues = (t) => {
+      const { missing, outside } = topics.folderIssues({ parentId: t.parent_id, folders: t.folders });
+      return { ...t, missing, outside };
+    };
     const dropFiles = (id) => {
       try {
         removeSessionFiles(docDir, id);
@@ -17993,17 +18202,27 @@ if (import.meta.main) {
         console.error(`[nunchi] \uC138\uC158 \uD30C\uC77C \uC0AD\uC81C \uC2E4\uD328 (${id}): ${e}`);
       }
     };
-    const expire = () => topics.expireSessions().forEach(dropFiles);
+    const folderGate = new Map;
+    const dropGate = (scope) => {
+      for (const k of folderGate.keys())
+        if (k.startsWith(`${scope}|`))
+          folderGate.delete(k);
+    };
+    const expire = () => topics.expireSessions().forEach((id) => {
+      dropFiles(id);
+      dropGate(`s:${id}`);
+    });
     function syncSessionStates() {
       for (const row of topics.sessions()) {
         try {
-          const want = topicState(row.topic_id);
+          const want = { topic: topicState(row.topic_id), topics: topicsState(row.session_id) };
           const cur = readSessionState(docDir, row.session_id);
-          if (!cur && want === null)
+          if (!cur && !want.topics.length)
             continue;
-          if (cur && JSON.stringify(cur.topic) === JSON.stringify(want))
+          const same = JSON.stringify(cur?.topics ?? (cur?.topic ? null : [])) === JSON.stringify(want.topics);
+          if (same && JSON.stringify(cur.topic) === JSON.stringify(want.topic))
             continue;
-          writeSessionState(docDir, row.session_id, { rev: topics.bumpRev(row.session_id), topic: want });
+          writeSessionState(docDir, row.session_id, { rev: same ? row.topic_rev : topics.bumpRev(row.session_id), ...want });
         } catch (e) {
           console.error(`[nunchi] \uC138\uC158 \uC0C1\uD0DC \uD30C\uC77C \uC4F0\uAE30 \uC2E4\uD328 (${row.session_id}): ${e}`);
         }
@@ -18058,10 +18277,22 @@ if (import.meta.main) {
     const sec = (s) => s === "forgive" ? "recommend" : s;
     const kindOf = (k) => k === "level" || k === "method" ? k : undefined;
     io.on("connection", (socket) => {
-      socket.on("mem:info", (ack) => handle("mem:info", () => ({ projectDir, dbPath, port }))(ack));
+      socket.on("mem:info", (ack) => handle("mem:info", () => ({ projectDir, dbPath, port, topicTags: true }))(ack));
       socket.on("mem:doc", (ack) => handle("mem:doc", () => ({ doc: renderMemoryDoc(store, basename(projectDir)) }))(ack));
       socket.on("mem:add", (p, ack) => handle(`mem:add [${p.area}]`, () => {
-        const tid = p.sessionId ? topics.session(sid(p.sessionId))?.topic_id : null;
+        const session = p.sessionId ? sid(p.sessionId) : null;
+        const names = Array.isArray(p.topics) ? [...new Set(p.topics.map((n) => String(n).trim()))] : null;
+        for (const n of names ?? []) {
+          if (!n)
+            throw new Error("\uC8FC\uC81C \uC774\uB984\uC774 \uBE44\uC5B4 \uC788\uB2E4");
+          topics.checkLen({ name: n });
+        }
+        const unknown = (names ?? []).filter((n) => !topics.byName(n));
+        if (unknown.length && !p.newTopics) {
+          const total = topics.list().length;
+          const list = unknown.map((n) => `${n} (\uBE44\uC2B7\uD55C \uC8FC\uC81C: ${topics.similarNames(n).join(", ") || "\uC5C6\uC74C"} \xB7 \uC804\uCCB4 ${total}\uAC1C)`);
+          throw new Error(`\uC5C6\uB294 \uC8FC\uC81C: ${list.join(", ")} \u2014 \uB9DE\uB294 \uC774\uB984\uC73C\uB85C \uBC14\uAFB8\uAC70\uB098 new_topics: true\uB85C \uB2E4\uC2DC \uBCF4\uB0B4\uBA74 \uB9CC\uB4E0\uB2E4`);
+        }
         const id = store.add({
           section: sec(p.section),
           area: String(p.area),
@@ -18071,8 +18302,8 @@ if (import.meta.main) {
           kind: kindOf(p.kind),
           parent: Number.isFinite(p.parent) ? Number(p.parent) : undefined
         });
-        if (tid != null)
-          topics.link(tid, [id]);
+        for (const n of names ?? [])
+          topics.link(topics.byName(n)?.id ?? topics.create({ name: n }), [id]);
         changed();
         if (!submitKeywords(id, p.keywords) && model && p.section !== "observe")
           scheduleEnrich(id);
@@ -18082,7 +18313,10 @@ if (import.meta.main) {
         } catch (e) {
           console.error(`[${ts()}] similar #${id} \uC2E4\uD328 \u2014 \uAE30\uB85D\uC740 \uC720\uC9C0`, e);
         }
-        return { id, similar };
+        if (names)
+          return { id, similar, tagged: names };
+        const active = session ? topics.activeTopics(session).map((t) => topics.get(t.id).name) : [];
+        return active.length ? { id, similar, active } : { id, similar };
       })(ack));
       socket.on("mem:promote", (p, ack) => handle(`mem:promote ${p.into != null ? `\u2192 #${p.into}` : `[${p.area}]`}`, () => {
         const sources = (Array.isArray(p.sources) ? p.sources : []).map(Number);
@@ -18169,8 +18403,7 @@ if (import.meta.main) {
             strict: Boolean(p.strict)
           };
           const limit = Number(p.limit) || 3;
-          const tid = p.topicId != null ? Number(p.topicId) : p.sessionId ? topics.session(sid(p.sessionId))?.topic_id ?? null : null;
-          const ids = tid != null ? topics.memberIds(tid) : [];
+          const ids = p.topicId != null ? topics.memberIds(Number(p.topicId)) : p.sessionId ? topics.activeMemberIds(sid(p.sessionId)) : [];
           if (!ids.length)
             return { rows: store.search(queries, { ...base, limit }) };
           const own = store.search(queries, { ...base, limit, onlyIds: ids }).map((r) => ({ ...r, topic: true }));
@@ -18201,29 +18434,93 @@ if (import.meta.main) {
       const strs = (v) => Array.isArray(v) ? v.map(String) : undefined;
       const opt = (v) => v == null ? undefined : String(v);
       const nums = (v) => Array.isArray(v) ? v.map(Number) : [];
+      const parentOf = (v) => v === undefined ? undefined : v === null ? null : Number(v);
+      const flag = (v) => v == null ? undefined : Boolean(v);
       const stateOf = (id) => {
         const row = topics.session(id);
+        if (!row)
+          return { rev: 0, topic: null, memberIds: [] };
         return {
-          rev: row?.topic_rev ?? 0,
-          topic: topicState(row?.topic_id ?? null),
-          memberIds: row?.topic_id != null ? topics.memberIds(row.topic_id) : []
+          rev: row.topic_rev,
+          topic: topicState(row.topic_id),
+          topics: topicsState(id),
+          memberIds: topics.activeMemberIds(id),
+          recommendOff: Boolean(row.recommend_off)
+        };
+      };
+      socket.on("disconnect", () => dropGate(`c:${socket.id}`));
+      const gate = (p, key, t) => {
+        const scope = p.sessionId != null ? `s:${sid(p.sessionId)}` : `c:${socket.id}`;
+        const k = `${scope}|${key}`;
+        const state = folderGate.get(k);
+        const { missing, outside, against } = topics.folderIssues(t);
+        const bad = missing.length > 0 || outside.length > 0;
+        if (bad && !state) {
+          folderGate.set(k, "warned");
+          const detail = [
+            missing.length ? `\uB514\uC2A4\uD06C\uC5D0 \uC5C6\uB294 \uD3F4\uB354: ${missing.join(", ")}` : "",
+            outside.length ? `\uC0C1\uC704 \uC8FC\uC81C "${against}"\uC758 \uD3F4\uB354 \uBC16: ${outside.join(", ")}` : ""
+          ].filter(Boolean).join(" \xB7 ");
+          throw new Error(`\uD3F4\uB354 \uC5B4\uAE0B\uB0A8 \u2014 ${detail}. \uB2E4\uC2DC \uC800\uC7A5\uD558\uBA74 \uADF8\uB300\uB85C \uC800\uC7A5\uD55C\uB2E4`);
+        }
+        return (id) => {
+          folderGate.delete(k);
+          if (bad || state === "ignored")
+            folderGate.set(`${scope}|${id}`, "ignored");
         };
       };
       ws("ws:board", () => {
         expire();
-        return { topics: topics.list(), sessions: topics.sessions().map(withLabel) };
+        return {
+          topics: topics.list().map(withIssues),
+          sessions: topics.sessions().map((s) => ({
+            ...withLabel(s),
+            topics: topics.activeTopics(s.session_id).map(({ id, applied }) => ({ id, applied }))
+          }))
+        };
       });
-      ws("ws:topic", (p) => ({
-        topic: topics.get(Number(p.id)),
-        members: topics.members(Number(p.id)),
-        sessions: topics.sessions().filter((s) => s.topic_id === Number(p.id)).map(withLabel)
-      }));
-      ws("ws:topic:create", (p) => ({
-        id: topics.create({ name: String(p.name ?? ""), description: opt(p.description), folders: strs(p.folders) })
-      }), true);
-      ws("ws:topic:update", (p) => ({
-        updated: topics.update(Number(p.id), { name: opt(p.name), description: opt(p.description), folders: strs(p.folders) })
-      }), true);
+      ws("ws:topic", (p) => {
+        const id = Number(p.id);
+        const t = topics.get(id);
+        return {
+          topic: t && withIssues(t),
+          parent: t?.parent_id != null ? topics.get(t.parent_id) : null,
+          children: t ? topics.children(id) : [],
+          members: topics.members(id),
+          sessions: topics.sessions().filter((s) => topics.activeTopics(s.session_id).some((a) => a.applied && topics.chain(a.id).includes(id))).map(withLabel)
+        };
+      });
+      ws("ws:topic:create", (p) => {
+        const t = {
+          name: String(p.name ?? ""),
+          description: opt(p.description),
+          folders: strs(p.folders),
+          parentId: parentOf(p.parentId),
+          isDefault: flag(p.isDefault)
+        };
+        topics.checkLen(t);
+        const pass = gate(p, `n:${t.name.trim()}`, { parentId: t.parentId ?? null, folders: t.folders ?? [] });
+        const id = topics.create(t);
+        pass(id);
+        return { id };
+      }, true);
+      ws("ws:topic:update", (p) => {
+        const id = Number(p.id);
+        const f = {
+          name: opt(p.name),
+          description: opt(p.description),
+          folders: strs(p.folders),
+          parentId: parentOf(p.parentId),
+          isDefault: flag(p.isDefault)
+        };
+        topics.checkLen(f);
+        const cur = topics.get(id);
+        const pass = cur && (f.folders || f.parentId !== undefined) ? gate(p, String(id), { parentId: f.parentId !== undefined ? f.parentId : cur.parent_id, folders: f.folders ?? cur.folders }) : null;
+        const updated = topics.update(id, f);
+        if (updated)
+          pass?.(id);
+        return { updated };
+      }, true);
       ws("ws:topic:remove", (p) => {
         const removed = topics.get(Number(p.id)) !== null;
         topics.remove(Number(p.id));
@@ -18239,28 +18536,46 @@ if (import.meta.main) {
         return { confidence: topics.rate(Number(p.topicId), Number(p.memoryId), delta) };
       }, true);
       ws("ws:session:register", (p) => {
+        const id = sid(p.sessionId);
+        const prompt = p.prompt == null ? undefined : String(p.prompt);
         const created = topics.registerSession({
-          sessionId: sid(p.sessionId),
+          sessionId: id,
           title: p.title == null ? null : String(p.title),
           cwd: p.cwd == null ? null : String(p.cwd),
-          prompt: p.prompt == null ? undefined : String(p.prompt)
+          prompt
         });
-        return { created };
+        if (p.recommend !== true || !prompt?.trim() || !loadConfig(projectDir)["topic-recommend"])
+          return { created };
+        const row = topics.session(id);
+        if (row.recommend_off || !topics.markRecommended(id))
+          return { created };
+        const active = topics.activeTopics(id);
+        if (active.some((t) => t.applied))
+          return { created };
+        const tokens = promptTokens(prompt);
+        const hitIds = store.search(tokens, { strict: true, limit: 5 }).map((r) => r.id);
+        const found = topics.recommend({ tokens, cwd: row.cwd, hitIds, exclude: active.map((t) => t.id) });
+        return { created, recommend: { topics: found.map(({ score: _, ...t }) => t) } };
       }, true);
       ws("ws:session:end", (p) => {
         const id = sid(p.sessionId);
         topics.endSession(id);
         dropFiles(id);
+        dropGate(`s:${id}`);
         return {};
       }, true);
       ws("ws:session:set", (p) => {
         const id = sid(p.sessionId);
         if (!topics.session(id))
           throw new Error(`\uC138\uC158 \uC5C6\uC74C: ${id} (\uC885\uB8CC\xB7\uB9CC\uB8CC\uB410\uAC70\uB098 \uB4F1\uB85D \uC804)`);
-        topics.setSessionTopic(id, p.topicId == null ? null : Number(p.topicId));
+        const ids = Array.isArray(p.topicIds) ? nums(p.topicIds) : p.topicId !== undefined ? p.topicId === null ? [] : [Number(p.topicId)] : null;
+        if (ids)
+          topics.applyTopics(id, ids, p.add ? "add" : p.remove ? "remove" : "replace");
+        if (p.recommendOff != null)
+          topics.setRecommendOff(id, Boolean(p.recommendOff));
         syncSessionStates();
-        const { rev, topic } = stateOf(id);
-        return { rev, topic };
+        const { rev, topic, topics: active, recommendOff } = stateOf(id);
+        return { rev, topic, topics: active, recommendOff };
       }, true);
       ws("ws:session", (p) => stateOf(sid(p.sessionId)));
       socket.on("mem:shutdown", (ack) => {

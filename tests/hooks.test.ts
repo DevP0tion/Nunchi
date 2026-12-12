@@ -718,6 +718,7 @@ test(
       for (let i = 0; i < 60; i++)
         ids.push(await mem.add({ section: "punish", area: `[area-${i}]`, rule: "A".repeat(100), evidence: "E".repeat(100), confidence: 3 }));
       let t = 0;
+      mkdirSync(join(dir, "src")); // 디스크에 없는 폴더는 첫 저장이 거부된다
       for (let i = 0; i < 20; i++) t = await mem.createTopic({ name: `주제-${i}`, description: "설".repeat(200), folders: ["src"] });
       await mem.linkTopic(t, ids); // 소속 코어는 전문이라 코어 블록이 8k를 채운다
       // 주제 핵심 영역 30개(최대)·긴 area — 주제 블록만으로 2500을 넘는다 (코어는 영역에서 빠지므로 env로)
@@ -814,6 +815,7 @@ test(
   async () => {
     const { dir, mem } = await seeded();
     try {
+      mkdirSync(join(dir, "src"), { recursive: true }); // 디스크에 없는 폴더는 첫 저장이 거부된다
       const t = await mem.createTopic({ name: "탭 개발", folders: ["src/"] });
       const edit = (file: string, sid = "s1", tool: Record<string, unknown> = { file_path: file }) =>
         runHook("pre-tool-use.ts", dir, { session_id: sid, tool_name: "Edit", tool_input: tool });

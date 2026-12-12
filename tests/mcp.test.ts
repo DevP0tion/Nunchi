@@ -1,12 +1,14 @@
 // bun test tests/mcp.test.ts
 // MCP 핸드셰이크 + tools/list 스모크. stdio는 개행 구분 JSON-RPC.
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { io as ioc } from "socket.io-client";
 import { loadConfig, resolveDocDir } from "../hooks/config.ts";
 import { assignFreePort, connectMemory, type MemoryClient } from "../memory/client.ts";
+import { resolveMemoryPort } from "../memory/memory-config.ts";
 import { readDelivered } from "../memory/session-state.ts";
 import { rmProject } from "./helpers.ts";
 
@@ -264,7 +266,8 @@ test(
       send({ jsonrpc: "2.0", method: "notifications/initialized" });
       await proc.stdin.flush();
       await waitFor(1);
-      const cr = await call("nunchi_topic", { action: "create", name: "UI", description: "화면 작업", folders: ["src/"] });
+      mkdirSync(join(dir, "src")); // 디스크에 없는 폴더는 첫 저장이 거부된다
+      const cr = await call("nunchi_topic", { action: "create", name: "UI", description: "화면 작업", folders: ["src/"], session_id: "s1" });
       expect(cr.result?.isError).toBeFalsy();
       const topicId = JSON.parse(text(cr)).id as number;
       const rec = await call("nunchi_record", {
@@ -474,3 +477,323 @@ test(
   },
   25000
 );
+
+// ── 주제 계층·태그·권장 질문 (0.15.0) ──
+type Res = { result?: { isError?: boolean; content: { text: string }[] }; error?: unknown };
+type Req = { id: number; method: string; params: any };
+/** MCP 서버를 stdio로 띄워 fn을 실행한다. 서버가 보낸 요청(elicitation/create)은 onRequest가 답한다 —
+ *  돌려준 값이 result가 되고({ error }면 오류 응답), undefined면 답하지 않는다(시간 초과 재현).
+ *  mem은 MCP가 띄운 memory server에 붙은 클라이언트 */
+async function withMcp(
+  fn: (c: {
+    dir: string; mem: MemoryClient; requests: Req[];
+    call: (name: string, args: object) => Promise<Res>; text: (r: Res) => string; json: (r: Res) => any;
+  }) => Promise<void>,
+  o: { capabilities?: object; env?: Record<string, string>; onRequest?: (r: Req) => object | undefined } = {}
+) {
+  const dir = mkdtempSync(join(tmpdir(), "nunchi-mcpt-"));
+  await assignFreePort(dir);
+  const proc = Bun.spawn(["bun", SERVER], {
+    env: { ...process.env, CLAUDE_PROJECT_DIR: dir, ...o.env },
+    stdin: "pipe", stdout: "pipe", stderr: "ignore",
+  });
+  const reader = proc.stdout.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  const responses = new Map<number, Res>();
+  const requests: Req[] = [];
+  const send = async (msg: object) => {
+    proc.stdin.write(JSON.stringify(msg) + "\n");
+    await proc.stdin.flush();
+  };
+  const pump = (async () => {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value);
+      let nl: number;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+        let msg: any;
+        try { msg = JSON.parse(line); } catch { continue; /* 불완전 */ }
+        // 서버가 보낸 요청은 응답과 id 공간이 다르다 — method로 먼저 가른다
+        if (msg.method) {
+          if (msg.id == null) continue;
+          requests.push(msg);
+          const result = o.onRequest?.(msg);
+          if (result) void send({ jsonrpc: "2.0", id: msg.id, ...("error" in result ? result : { result }) });
+        } else if (msg.id != null) responses.set(msg.id, msg);
+      }
+    }
+  })().catch(() => {});
+  const waitFor = async (id: number) => {
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      const r = responses.get(id);
+      if (r) return r;
+      await new Promise((res) => setTimeout(res, 20));
+    }
+    throw new Error(`timeout waiting for id ${id}`);
+  };
+  let n = 1;
+  const call = async (name: string, args: object) => {
+    const id = ++n;
+    await send({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
+    return waitFor(id);
+  };
+  const text = (r: Res) => r.result!.content[0]!.text;
+  let mem: MemoryClient | null = null;
+  try {
+    await send({ jsonrpc: "2.0", id: 1, method: "initialize", params: {
+      protocolVersion: "2025-06-18", capabilities: o.capabilities ?? {}, clientInfo: { name: "t", version: "0" },
+    }});
+    await send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    await waitFor(1);
+    await call("nunchi_list", {}); // MCP가 memory server를 띄우게 한다
+    mem = await connectMemory(dir, { noSpawn: true });
+    await fn({ dir, mem, requests, call, text, json: (r) => JSON.parse(text(r)) });
+  } finally {
+    mem?.close();
+    proc.kill();
+    await pump;
+    await rmProject(dir);
+  }
+}
+
+test("nunchi_record: topics·없는 이름·new_topics", async () => {
+  await withMcp(async ({ call, text, json }) => {
+    await call("nunchi_topic", { action: "create", name: "배포 절차" });
+    const rec = { section: "env", area: "[배포: 캐시]", rule: "캐시를 비운다", evidence: "2026-12-13 확인" };
+    const miss = await call("nunchi_record", { ...rec, topics: ["배포"] });
+    expect(miss.result?.isError).toBe(true);
+    expect(text(miss)).toContain("없는 주제: 배포 (비슷한 주제: 배포 절차 · 전체 1개)");
+    const hit = json(await call("nunchi_record", { ...rec, topics: ["배포 절차"] }));
+    expect(Object.keys(hit)[0]).toBe("id");
+    expect(hit.tagged).toEqual(["배포 절차"]);
+    const made = json(await call("nunchi_record", { ...rec, rule: "새 규칙", topics: ["새것"], new_topics: true }));
+    expect(made.tagged).toEqual(["새것"]);
+    const names = json(await call("nunchi_topic", { action: "list" })).topics.map((t: any) => t.name);
+    expect(names).toEqual(["배포 절차", "새것"]);
+  });
+}, 30000);
+
+test("nunchi_record: 태그 없음 안내", async () => {
+  await withMcp(async ({ mem, call, json }) => {
+    await call("nunchi_topic", { action: "create", name: "UI" });
+    await mem.registerSession({ sessionId: "s1" });
+    await call("nunchi_topic", { action: "set", session_id: "s1", name: "UI" });
+    const rec = { section: "env", area: "[UI: 렌더링]", rule: "순수하게", evidence: "2026-12-13 확인", session_id: "s1" };
+    expect(json(await call("nunchi_record", rec)).note)
+      .toBe("태그 없음 — 적용 중인 주제: UI. 맞는 것이 있으면 nunchi_topic(link)로 붙인다");
+    const tagged = json(await call("nunchi_record", { ...rec, rule: "다른 규칙", topics: ["UI"] }));
+    expect(tagged.note).toBeUndefined();
+    expect(json(await call("nunchi_record", { ...rec, rule: "세 번째", session_id: "s2" })).note).toBeUndefined(); // 활성 주제 없음
+  });
+}, 30000);
+
+test("nunchi_topic: create에 parent·folders가 오면 session_id 필수", async () => {
+  await withMcp(async ({ dir, call, text, json }) => {
+    mkdirSync(join(dir, "src"));
+    await call("nunchi_topic", { action: "create", name: "상위", folders: ["src"], session_id: "s1" });
+    for (const args of [{ name: "하위", parent: "상위" }, { name: "F", folders: ["src"] }]) {
+      const r = await call("nunchi_topic", { action: "create", ...args });
+      expect(r.result?.isError).toBe(true);
+      expect(text(r)).toContain("session_id");
+    }
+    expect(text(await call("nunchi_topic", { action: "create", name: "X", parent: "없음", session_id: "s1" })))
+      .toContain("상위 주제 없음: 없음");
+    const sub = { action: "create", name: "하위", parent: "상위", folders: ["docs"], session_id: "s1" };
+    const warn = await call("nunchi_topic", sub); // 디스크에 없고 상위 폴더 밖 — 첫 시도는 거부
+    expect(warn.result?.isError).toBe(true);
+    expect(text(warn)).toContain("폴더 어긋남");
+    expect((await call("nunchi_topic", sub)).result?.isError).toBeFalsy();
+    const list = json(await call("nunchi_topic", { action: "list" })).topics;
+    expect(list[1]).toMatchObject({ name: "하위", parent: "상위", depth: 2, missing: ["docs"], outside: ["docs"] });
+    expect(list[0]).toMatchObject({ name: "상위", parent: null, depth: 1, missing: [], outside: [] });
+    expect("default" in list[0]).toBe(false);
+    // 기본 주제는 대시보드에서만 지정한다 — list에는 default: true로 보인다
+    const raw = ioc(`http://127.0.0.1:${resolveMemoryPort(dir)}`, { reconnection: false });
+    try {
+      await raw.timeout(5000).emitWithAck("ws:topic:update", { id: list[0].id, isDefault: true });
+    } finally {
+      raw.close();
+    }
+    expect(json(await call("nunchi_topic", { action: "list" })).topics[0].default).toBe(true);
+  });
+}, 30000);
+
+test("nunchi_topic: set names·add, clear name, recommend", async () => {
+  await withMcp(async ({ dir, mem, call, text }) => {
+    for (const name of ["A", "B", "C"]) await call("nunchi_topic", { action: "create", name });
+    await mem.registerSession({ sessionId: "s1" });
+    const applied = async () => (await mem.sessionState("s1")).topics!.filter((t) => t.applied).map((t) => t.name);
+    const set = await call("nunchi_topic", { action: "set", session_id: "s1", names: ["A", "B"] });
+    expect(text(set)).toContain("현재 주제: B"); // Task 14 전에는 대표 주제 하나로 보인다
+    expect(await applied()).toEqual(["A", "B"]);
+    expect(readDelivered(resolveDocDir(dir, loadConfig(dir)), "s1")).toBe((await mem.sessionState("s1")).rev);
+    await call("nunchi_topic", { action: "set", session_id: "s1", name: "C", add: true });
+    expect(await applied()).toEqual(["A", "B", "C"]);
+    await call("nunchi_topic", { action: "set", session_id: "s1", names: ["A"], add: true }); // 이미 적용된 것은 그대로
+    expect(await applied()).toEqual(["A", "B", "C"]);
+    await call("nunchi_topic", { action: "clear", session_id: "s1", name: "A" });
+    expect(await applied()).toEqual(["B", "C"]);
+    await call("nunchi_topic", { action: "set", session_id: "s1", recommend: false }); // 단독 — 주제는 그대로
+    expect(await mem.sessionState("s1")).toMatchObject({ recommendOff: true });
+    expect(await applied()).toEqual(["B", "C"]);
+    await call("nunchi_topic", { action: "set", session_id: "s1", recommend: true });
+    expect(await mem.sessionState("s1")).toMatchObject({ recommendOff: false });
+    expect(await applied()).toEqual(["B", "C"]);
+    const miss = await call("nunchi_topic", { action: "set", session_id: "s1", names: ["B", "없음"] });
+    expect(miss.result?.isError).toBe(true);
+    expect(text(miss)).toContain("주제 없음: 없음");
+    expect(await applied()).toEqual(["B", "C"]);
+    // clear는 recommend가 함께 와도 전부 해제한다
+    expect(text(await call("nunchi_topic", { action: "clear", session_id: "s1", recommend: false }))).toContain("현재 주제 없음");
+    expect(await applied()).toEqual([]);
+    expect(await mem.sessionState("s1")).toMatchObject({ recommendOff: true });
+  });
+}, 30000);
+
+test("nunchi_list·nunchi_search: topic 필터", async () => {
+  await withMcp(async ({ call, text, json }) => {
+    await call("nunchi_topic", { action: "create", name: "Z" });
+    const rec = { section: "env", area: "[동물: 얼룩말]", evidence: "2026-12-13 확인" };
+    const a = json(await call("nunchi_record", { ...rec, rule: "zebra alpha", topics: ["Z"] })).id;
+    const b = json(await call("nunchi_record", { ...rec, rule: "zebra beta" })).id;
+    expect(json(await call("nunchi_list", { topic: "Z" })).rows.map((r: any) => r.id)).toEqual([a]);
+    expect(json(await call("nunchi_list", { topic: "Z", ids: [b] })).rows).toEqual([]);
+    expect(json(await call("nunchi_list", {})).rows.map((r: any) => r.id).sort()).toEqual([a, b].sort());
+    expect(json(await call("nunchi_search", { queries: ["zebra"], topic: "Z", limit: 5 })).rows.map((r: any) => r.id)).toEqual([a]);
+    const miss = await call("nunchi_search", { queries: ["zebra"], topic: "없음" });
+    expect(miss.result?.isError).toBe(true);
+    expect(text(miss)).toContain("주제 없음: 없음");
+    expect((await call("nunchi_list", { topic: "없음" })).result?.isError).toBe(true);
+  });
+}, 30000);
+
+const FORM = { elicitation: { form: {} } };
+type Call = (name: string, args: object) => Promise<Res>;
+/** ask 공통 준비: 기존 주제 A(설명 있음)·B, 등록된 세션 s1 */
+async function askSetup(mem: MemoryClient, call: Call) {
+  await call("nunchi_topic", { action: "create", name: "A", description: "가 설명" });
+  await call("nunchi_topic", { action: "create", name: "B" });
+  await mem.registerSession({ sessionId: "s1" });
+}
+const appliedOf = async (mem: MemoryClient) =>
+  (await mem.sessionState("s1")).topics!.filter((t) => t.applied).map((t) => t.name);
+const ask = (call: Call, p: object = {}) =>
+  call("nunchi_topic", { action: "ask", session_id: "s1", names: ["A"], proposals: [{ name: "새 주제", description: "새 설명" }], ...p });
+
+test("ask: 수락 — 기존 주제 적용·새 주제 생성과 적용·묻지 않기", async () => {
+  await withMcp(async ({ dir, mem, requests, call, text }) => {
+    await askSetup(mem, call);
+    // 새 주제 이름이 기존 주제(B)와 같으면 기존 주제로 옮긴다
+    const r = await ask(call, { proposals: [{ name: "새 주제", description: "새 설명" }, { name: "B", description: "무시" }] });
+    expect(r.result?.isError).toBeFalsy();
+    expect(requests.map((q) => q.method)).toEqual(["elicitation/create"]);
+    const props = requests[0]!.params.requestedSchema.properties;
+    expect(Object.keys(props)).toEqual(["t1", "t2", "t3", "off"]);
+    expect([props.t1.title, props.t2.title, props.t3.title]).toEqual(["A", "B", "새 주제: 새 주제"]); // 기존 주제가 먼저
+    expect(props.t1).toEqual({ type: "boolean", title: "A", description: "가 설명", default: false });
+    expect(props.off.type).toBe("boolean");
+    expect(text(r)).toContain("현재 주제: 새 주제");
+    expect(await appliedOf(mem)).toEqual(["A", "새 주제"]);
+    expect((await mem.sessionState("s1")).recommendOff).toBe(true);
+    expect((await mem.topics()).find((t) => t.name === "새 주제")?.description).toBe("새 설명");
+    expect(readDelivered(resolveDocDir(dir, loadConfig(dir)), "s1")).toBe((await mem.sessionState("s1")).rev);
+  }, { capabilities: FORM, onRequest: () => ({ action: "accept", content: { t1: true, t2: false, t3: true, off: true } }) });
+}, 30000);
+
+test("ask: 거절은 적용하지 않는다", async () => {
+  const answers: object[] = [{ action: "decline" }, { action: "accept", content: { t1: false, t2: false, off: false } }];
+  await withMcp(async ({ mem, call, text }) => {
+    await askSetup(mem, call);
+    expect(text(await ask(call))).toBe("사용자가 주제를 적용하지 않기로 했다");
+    expect(text(await ask(call))).toBe("주제를 적용하지 않았다"); // 수락했지만 아무것도 고르지 않음
+    expect(await appliedOf(mem)).toEqual([]);
+    expect((await mem.topics()).map((t) => t.name)).toEqual(["A", "B"]); // 새 주제를 만들지 않았다
+    expect((await mem.sessionState("s1")).recommendOff).toBe(false);
+  }, { capabilities: FORM, onRequest: () => answers.shift() });
+}, 30000);
+
+test("ask: 취소는 적용하지 않고 선택지를 돌려준다", async () => {
+  await withMcp(async ({ mem, call, text }) => {
+    await askSetup(mem, call);
+    const t = text(await ask(call));
+    expect(t).toContain("1. A — 가 설명\n2. 새 주제: 새 주제 — 새 설명");
+    expect(t).toContain("답을 받지 못했다 — 다시 묻지 않고 주제 없이 진행한다");
+    expect(t).toContain("1번 기존 주제를 nunchi_topic(set)으로 적용하고 보고에 적는다");
+    expect(await appliedOf(mem)).toEqual([]);
+  }, { capabilities: FORM, onRequest: () => ({ action: "cancel" }) });
+}, 30000);
+
+test("ask: 시간 초과는 취소와 같다", async () => {
+  await withMcp(async ({ mem, call, text, requests }) => {
+    await askSetup(mem, call);
+    const t = text(await ask(call));
+    expect(requests.length).toBe(1);
+    expect(t).toContain("답을 받지 못했다");
+    expect(await appliedOf(mem)).toEqual([]);
+  }, { capabilities: FORM, env: { NUNCHI_ASK_TIMEOUT_MS: "500" }, onRequest: () => undefined });
+}, 30000);
+
+test("ask: elicitation 미지원 클라이언트는 대체 지시", async () => {
+  const check = async (mem: MemoryClient, call: Call, text: (r: Res) => string) => {
+    await askSetup(mem, call);
+    const t = text(await ask(call));
+    expect(t).toContain("1. A — 가 설명\n2. 새 주제: 새 주제 — 새 설명");
+    expect(t).toContain("직접 묻지 못했다 — 질문 도구(AskUserQuestion");
+    expect(await appliedOf(mem)).toEqual([]);
+  };
+  await withMcp(async ({ mem, call, text, requests }) => {
+    await check(mem, call, text);
+    expect(requests).toEqual([]); // 선언이 없으면 묻지 않는다
+  });
+  // 선언은 했지만 요청이 오류로 끝나면 미지원과 같다
+  await withMcp(async ({ mem, call, text }) => check(mem, call, text), {
+    capabilities: FORM, onRequest: () => ({ error: { code: -32601, message: "not supported" } }),
+  });
+}, 40000);
+
+test("ask: 선택지 구성 검사", async () => {
+  await withMcp(async ({ mem, call, text, requests }) => {
+    await askSetup(mem, call);
+    const p = (name: string) => ({ name, description: "d" });
+    const bad = async (args: object, msg: string) => {
+      const r = await call("nunchi_topic", { action: "ask", session_id: "s1", ...args });
+      expect(r.result?.isError).toBe(true);
+      expect(text(r)).toContain(msg);
+    };
+    await bad({}, "1–3개");
+    await bad({ names: ["A", "B"], proposals: [p("X"), p("Y")] }, "1–3개");
+    await bad({ names: ["A", "B"] }, "proposals");
+    await bad({ names: ["없음"], proposals: [p("X")] }, "주제 없음: 없음");
+    await bad({ names: ["A"], proposals: [p("X")], session_id: "ghost" }, "세션 없음");
+    expect((await call("nunchi_topic", { action: "ask", names: ["A"], proposals: [p("X")] })).result?.isError).toBe(true);
+    expect(requests).toEqual([]);
+  }, { capabilities: FORM, onRequest: () => ({ action: "cancel" }) });
+}, 30000);
+
+test("ask: 비슷한 새 이름 거부와 new_topics 통과", async () => {
+  await withMcp(async ({ mem, call, text, requests }) => {
+    await askSetup(mem, call);
+    await call("nunchi_topic", { action: "create", name: "배포 절차" });
+    const args = { names: [], proposals: [{ name: "배포", description: "d" }] };
+    const r = await ask(call, args);
+    expect(r.result?.isError).toBe(true);
+    expect(text(r)).toBe("비슷한 기존 주제: 배포 절차 — names에 넣거나 new_topics: true로 다시 보낸다");
+    expect(requests).toEqual([]);
+    expect(text(await ask(call, { ...args, new_topics: true }))).toContain("답을 받지 못했다");
+    expect(requests.length).toBe(1);
+  }, { capabilities: FORM, onRequest: () => ({ action: "cancel" }) });
+}, 30000);
+
+test("ask: 권장이 꺼진 세션", async () => {
+  await withMcp(async ({ mem, call, text, requests }) => {
+    await askSetup(mem, call);
+    await call("nunchi_topic", { action: "set", session_id: "s1", recommend: false });
+    expect(text(await ask(call))).toBe("이 세션은 권장 질문이 꺼져 있다");
+    expect(requests).toEqual([]);
+    expect(await appliedOf(mem)).toEqual([]);
+  }, { capabilities: FORM, onRequest: () => ({ action: "accept", content: { t1: true } }) });
+}, 30000);

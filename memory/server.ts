@@ -29,6 +29,7 @@ import {
   type NewMemoryEntry,
 } from "./store.ts";
 import { createTopicStore, sessionLabel, type SessionRow } from "./topics.ts";
+import { promptTokens } from "./tokens.ts";
 import {
   SAFE_ID,
   readSessionState,
@@ -213,7 +214,7 @@ if (import.meta.main) {
   const imported = importLegacyDoc(store, resolveDocPath(projectDir, pluginCfg));
   if (imported !== null)
     console.log(`[nunchi] calibration.md 임포트: ${imported}건 → DB (원본은 .imported로 보존)`);
-  const topics = createTopicStore(db);
+  const topics = createTopicStore(db, projectDir);
   // 상태 파일 위치 — initMemory와 같은 폴더 (훅이 소켓 없이 읽는다)
   const docDir = resolveDocDir(projectDir, pluginCfg);
   const sid = (v: unknown): string => {
@@ -225,23 +226,41 @@ if (import.meta.main) {
     const t = topicId === null ? null : topics.get(topicId);
     return t ? { id: t.id, name: t.name, description: t.description, folders: t.folders, areas: topics.areas(t.id) } : null;
   };
+  /** 활성 주제 (넓은 것 → 좁은 것) — 상태 파일·ws:session의 topics */
+  const topicsState = (sessionId: string): TopicState[] =>
+    topics.activeTopics(sessionId).map(({ id, depth, applied, isDefault }) =>
+      ({ ...topicState(id)!, parentId: topics.get(id)!.parent_id, depth, applied, isDefault }));
   const withLabel = (s: SessionRow) => ({ ...s, label: sessionLabel(s) });
+  /** 저장된 폴더 어긋남 — 저장하지 않는 계산값 (보드·주제 상세) */
+  const withIssues = <T extends { parent_id: number | null; folders: string[] }>(t: T) => {
+    const { missing, outside } = topics.folderIssues({ parentId: t.parent_id, folders: t.folders });
+    return { ...t, missing, outside };
+  };
   /** 상태 파일 삭제 실패는 로그만 — 세션 행 정리(만료·종료)는 계속한다 */
   const dropFiles = (id: string) => {
     try { removeSessionFiles(docDir, id); } catch (e) { console.error(`[nunchi] 세션 파일 삭제 실패 (${id}): ${e}`); }
   };
-  /** 만료 세션 정리 — 행과 상태 파일 모두 */
-  const expire = () => topics.expireSessions().forEach(dropFiles);
-  /** 세션별로 렌더링한 주제 상태가 파일과 다르면 rev를 올리고 파일을 다시 쓴다 — 훅은 rev만 비교한다 */
+  // 폴더 어긋남 상태(스펙 4.3) — 키 `<범위>|<주제 키>`, 범위는 s:<sid> 또는 c:<socket.id>. 재시작하면 경고가 한 번 더 나올 뿐이다
+  const folderGate = new Map<string, "warned" | "ignored">();
+  const dropGate = (scope: string) => {
+    for (const k of folderGate.keys()) if (k.startsWith(`${scope}|`)) folderGate.delete(k);
+  };
+  /** 만료 세션 정리 — 행과 상태 파일, 폴더 어긋남 상태 */
+  const expire = () => topics.expireSessions().forEach((id) => { dropFiles(id); dropGate(`s:${id}`); });
+  /** 세션별로 렌더링한 주제 상태가 파일과 다르면 파일을 다시 쓴다 — 훅은 rev만 비교하므로
+   *  rev는 활성 주제(topics)가 달라질 때만 올린다 */
   // shortcut: 변경마다 모든 세션 상태를 다시 계산, 세션이 수십 개를 넘으면 영향받은 세션만 동기화
   function syncSessionStates(): void {
     for (const row of topics.sessions()) {
       try {
-        const want = topicState(row.topic_id);
+        const want = { topic: topicState(row.topic_id), topics: topicsState(row.session_id) };
         const cur = readSessionState(docDir, row.session_id);
-        if (!cur && want === null) continue;
-        if (cur && JSON.stringify(cur.topic) === JSON.stringify(want)) continue;
-        writeSessionState(docDir, row.session_id, { rev: topics.bumpRev(row.session_id), topic: want });
+        if (!cur && !want.topics.length) continue;
+        // 구버전 서버가 쓴 파일(topics 없음)의 주제 없음은 빈 배열과 같다 — 업그레이드 뒤 해제 알림이 다시 나가지 않게
+        const same = JSON.stringify(cur?.topics ?? (cur?.topic ? null : [])) === JSON.stringify(want.topics);
+        if (same && JSON.stringify(cur!.topic) === JSON.stringify(want.topic)) continue;
+        // 대표 주제만 바뀌면(활성 집합은 그대로) 파일만 고치고 rev는 그대로 둔다
+        writeSessionState(docDir, row.session_id, { rev: same ? row.topic_rev : topics.bumpRev(row.session_id), ...want });
       } catch (e) {
         console.error(`[nunchi] 세션 상태 파일 쓰기 실패 (${row.session_id}): ${e}`);
       }
@@ -299,7 +318,8 @@ if (import.meta.main) {
     // 핸드셰이크: 클라이언트가 접속 직후 이 서버의 소유 프로젝트를 확인한다
     // — 여러 프로젝트가 같은 포트를 쓸 때 다른 프로젝트의 db에 조용히 붙는 사고 방지
     socket.on("mem:info", (ack) =>
-      handle("mem:info", () => ({ projectDir, dbPath, port }))(ack)
+      // topicTags: 주제 태그·여러 주제 적용을 아는 서버 — client가 구버전 서버에 새 필드를 보내지 않게 한다
+      handle("mem:info", () => ({ projectDir, dbPath, port, topicTags: true }))(ack)
     );
     // 보정 문서 — DB에서 렌더링 (external-address 구버전 클라이언트·내보내기 겸용)
     socket.on("mem:doc", (ack) =>
@@ -307,8 +327,19 @@ if (import.meta.main) {
     );
     socket.on("mem:add", (p, ack) =>
       handle(`mem:add [${p.area}]`, () => {
-        // 세션에 주제가 있으면 새 기억을 그 주제에 소속시킨다
-        const tid = p.sessionId ? topics.session(sid(p.sessionId))?.topic_id : null;
+        // 태그 이름은 기록 전에 검증한다 — 없는 이름이면 기억을 저장하지 않는다
+        const session = p.sessionId ? sid(p.sessionId) : null;
+        const names: string[] | null = Array.isArray(p.topics) ? [...new Set(p.topics.map((n: unknown) => String(n).trim()))] : null;
+        for (const n of names ?? []) {
+          if (!n) throw new Error("주제 이름이 비어 있다");
+          topics.checkLen({ name: n });
+        }
+        const unknown = (names ?? []).filter((n) => !topics.byName(n));
+        if (unknown.length && !p.newTopics) {
+          const total = topics.list().length;
+          const list = unknown.map((n) => `${n} (비슷한 주제: ${topics.similarNames(n).join(", ") || "없음"} · 전체 ${total}개)`);
+          throw new Error(`없는 주제: ${list.join(", ")} — 맞는 이름으로 바꾸거나 new_topics: true로 다시 보내면 만든다`);
+        }
         const id = store.add({
           section: sec(p.section), area: String(p.area), rule: String(p.rule),
           evidence: String(p.evidence),
@@ -316,7 +347,8 @@ if (import.meta.main) {
           kind: kindOf(p.kind),
           parent: Number.isFinite(p.parent) ? Number(p.parent) : undefined,
         } as NewMemoryEntry & { parent?: number });
-        if (tid != null) topics.link(tid, [id]);
+        // 지정한 주제에만 태그한다 — newTopics면 없는 이름을 이름만으로 만든다
+        for (const n of names ?? []) topics.link(topics.byName(n)?.id ?? topics.create({ name: n }), [id]);
         changed();
         // 기록 모델이 낸 키워드가 있으면 그대로 쓴다. 없을 때만 CLI 보강 — 관찰은 자동 불러오기 제외라 보강하지 않는다
         if (!submitKeywords(id, p.keywords) && model && p.section !== "observe") scheduleEnrich(id);
@@ -327,7 +359,10 @@ if (import.meta.main) {
         } catch (e) {
           console.error(`[${ts()}] similar #${id} 실패 — 기록은 유지`, e);
         }
-        return { id, similar };
+        if (names) return { id, similar, tagged: names };
+        // 태그를 생략했는데 활성 주제가 있으면 이름을 알려 붙일지 판단하게 한다
+        const active = session ? topics.activeTopics(session).map((t) => topics.get(t.id)!.name) : [];
+        return active.length ? { id, similar, active } : { id, similar };
       })(ack)
     );
     socket.on("mem:promote", (p, ack) =>
@@ -420,10 +455,10 @@ if (import.meta.main) {
           strict: Boolean(p.strict),
         };
         const limit = Number(p.limit) || 3; // store.search 기본값과 같다
-        // 주제: 소속으로 먼저 limit까지 채우고, 남는 자리를 일반 검색으로 보충한다 (훅·MCP 공통 경로)
-        const tid = p.topicId != null ? Number(p.topicId)
-          : p.sessionId ? topics.session(sid(p.sessionId))?.topic_id ?? null : null;
-        const ids = tid != null ? topics.memberIds(tid) : [];
+        // 주제: 태그 기억으로 먼저 limit까지 채우고, 남는 자리를 일반 검색으로 보충한다 (훅·MCP 공통 경로).
+        // sessionId는 그 세션의 활성 주제 전체
+        const ids = p.topicId != null ? topics.memberIds(Number(p.topicId))
+          : p.sessionId ? topics.activeMemberIds(sid(p.sessionId)) : [];
         if (!ids.length) return { rows: store.search(queries, { ...base, limit }) };
         const own = store.search(queries, { ...base, limit, onlyIds: ids }).map((r) => ({ ...r, topic: true }));
         const rest = own.length < limit
@@ -457,29 +492,96 @@ if (import.meta.main) {
     const strs = (v: unknown) => (Array.isArray(v) ? v.map(String) : undefined);
     const opt = (v: unknown) => (v == null ? undefined : String(v));
     const nums = (v: unknown) => (Array.isArray(v) ? v.map(Number) : []);
-    const stateOf = (id: string): SessionStateFile & { memberIds: number[] } => {
+    // opt()와 달리 null을 살린다 — parentId null = 최상위, 생략 = 유지
+    const parentOf = (v: unknown) => (v === undefined ? undefined : v === null ? null : Number(v));
+    const flag = (v: unknown) => (v == null ? undefined : Boolean(v));
+    const stateOf = (id: string): SessionStateFile & { memberIds: number[]; recommendOff?: boolean } => {
       const row = topics.session(id);
+      // 행이 없는 세션은 기존 응답 그대로 — client가 { rev: 0, topic: null, memberIds: [] }를 약속한다
+      if (!row) return { rev: 0, topic: null, memberIds: [] };
       return {
-        rev: row?.topic_rev ?? 0,
-        topic: topicState(row?.topic_id ?? null),
-        memberIds: row?.topic_id != null ? topics.memberIds(row.topic_id) : [],
+        rev: row.topic_rev,
+        topic: topicState(row.topic_id),
+        topics: topicsState(id),
+        memberIds: topics.activeMemberIds(id),
+        recommendOff: Boolean(row.recommend_off),
+      };
+    };
+    socket.on("disconnect", () => dropGate(`c:${socket.id}`));
+    /** 폴더 어긋남 관문 — 저장하는 그 주제의 첫 어긋남만 거부한다. 통과하면 저장 성공 뒤 부를 상태 확정 함수 */
+    const gate = (p: any, key: string, t: { parentId: number | null; folders: string[] }) => {
+      // MCP 소켓은 여러 세션이 함께 쓰므로 sessionId가 오면 세션 단위, 없으면(대시보드) 연결 단위
+      const scope = p.sessionId != null ? `s:${sid(p.sessionId)}` : `c:${socket.id}`;
+      const k = `${scope}|${key}`;
+      const state = folderGate.get(k);
+      const { missing, outside, against } = topics.folderIssues(t);
+      const bad = missing.length > 0 || outside.length > 0;
+      if (bad && !state) {
+        folderGate.set(k, "warned");
+        const detail = [
+          missing.length ? `디스크에 없는 폴더: ${missing.join(", ")}` : "",
+          outside.length ? `상위 주제 "${against}"의 폴더 밖: ${outside.join(", ")}` : "",
+        ].filter(Boolean).join(" · ");
+        throw new Error(`폴더 어긋남 — ${detail}. 다시 저장하면 그대로 저장한다`);
+      }
+      // 경고함 + 어긋남 = 무시함, 경고함 + 고침 = 없음, 무시함은 유지. 생성 중 이름 키는 id 키로 옮긴다
+      return (id: number) => {
+        folderGate.delete(k);
+        if (bad || state === "ignored") folderGate.set(`${scope}|${id}`, "ignored");
       };
     };
     ws("ws:board", () => {
       expire(); // 조회 전에 만료 처리
-      return { topics: topics.list(), sessions: topics.sessions().map(withLabel) };
+      return {
+        topics: topics.list().map(withIssues),
+        sessions: topics.sessions().map((s) => ({
+          ...withLabel(s),
+          topics: topics.activeTopics(s.session_id).map(({ id, applied }) => ({ id, applied })),
+        })),
+      };
     });
-    ws("ws:topic", (p) => ({
-      topic: topics.get(Number(p.id)),
-      members: topics.members(Number(p.id)),
-      sessions: topics.sessions().filter((s) => s.topic_id === Number(p.id)).map(withLabel),
-    }));
-    ws("ws:topic:create", (p) => ({
-      id: topics.create({ name: String(p.name ?? ""), description: opt(p.description), folders: strs(p.folders) }),
-    }), true);
-    ws("ws:topic:update", (p) => ({
-      updated: topics.update(Number(p.id), { name: opt(p.name), description: opt(p.description), folders: strs(p.folders) }),
-    }), true);
+    ws("ws:topic", (p) => {
+      const id = Number(p.id);
+      const t = topics.get(id);
+      return {
+        topic: t && withIssues(t),
+        parent: t?.parent_id != null ? topics.get(t.parent_id) : null,
+        children: t ? topics.children(id) : [],
+        members: topics.members(id),
+        // 적용 주제이거나 적용 주제의 상위인 세션 — 기본 주제라는 이유만으로 활성인 세션은 넣지 않는다
+        sessions: topics.sessions()
+          .filter((s) => topics.activeTopics(s.session_id).some((a) => a.applied && topics.chain(a.id).includes(id)))
+          .map(withLabel),
+      };
+    });
+    ws("ws:topic:create", (p) => {
+      const t = {
+        name: String(p.name ?? ""), description: opt(p.description), folders: strs(p.folders),
+        parentId: parentOf(p.parentId), isDefault: flag(p.isDefault),
+      };
+      topics.checkLen(t);
+      // 이름 키는 n: 접두사 — 숫자 이름이 id 키와 겹치지 않게
+      const pass = gate(p, `n:${t.name.trim()}`, { parentId: t.parentId ?? null, folders: t.folders ?? [] });
+      const id = topics.create(t);
+      pass(id);
+      return { id };
+    }, true);
+    ws("ws:topic:update", (p) => {
+      const id = Number(p.id);
+      const f = {
+        name: opt(p.name), description: opt(p.description), folders: strs(p.folders),
+        parentId: parentOf(p.parentId), isDefault: flag(p.isDefault),
+      };
+      topics.checkLen(f);
+      const cur = topics.get(id);
+      // 어긋남은 상위·폴더를 바꾸는 저장만 본다(스펙 4.3) — 생략한 쪽은 현재 값으로 계산
+      const pass = cur && (f.folders || f.parentId !== undefined)
+        ? gate(p, String(id), { parentId: f.parentId !== undefined ? f.parentId : cur.parent_id, folders: f.folders ?? cur.folders })
+        : null;
+      const updated = topics.update(id, f);
+      if (updated) pass?.(id);
+      return { updated };
+    }, true);
     ws("ws:topic:remove", (p) => {
       const removed = topics.get(Number(p.id)) !== null;
       topics.remove(Number(p.id)); // 해제된 세션의 상태 파일은 changed()의 동기화가 갱신한다
@@ -494,28 +596,45 @@ if (import.meta.main) {
       return { confidence: topics.rate(Number(p.topicId), Number(p.memoryId), delta) };
     }, true);
     ws("ws:session:register", (p) => {
+      const id = sid(p.sessionId);
+      const prompt = p.prompt == null ? undefined : String(p.prompt);
       const created = topics.registerSession({
-        sessionId: sid(p.sessionId),
+        sessionId: id,
         title: p.title == null ? null : String(p.title),
         cwd: p.cwd == null ? null : String(p.cwd),
-        prompt: p.prompt == null ? undefined : String(p.prompt),
+        prompt,
       });
-      return { created };
+      // 첫 작업 요청의 권장 후보(스펙 4.5) — 플래그 없는 요청(구버전 훅)은 계산하지 않고 표시도 하지 않는다.
+      // 설정은 요청마다 읽는다 — nunchi.json을 고치면 서버 재시작 없이 반영
+      if (p.recommend !== true || !prompt?.trim() || !loadConfig(projectDir)["topic-recommend"]) return { created };
+      const row = topics.session(id)!;
+      if (row.recommend_off || !topics.markRecommended(id)) return { created };
+      const active = topics.activeTopics(id);
+      if (active.some((t) => t.applied)) return { created }; // 이미 적용한 주제가 있으면 표시만 켠다
+      const tokens = promptTokens(prompt);
+      const hitIds = store.search(tokens, { strict: true, limit: 5 }).map((r) => r.id);
+      const found = topics.recommend({ tokens, cwd: row.cwd, hitIds, exclude: active.map((t) => t.id) });
+      return { created, recommend: { topics: found.map(({ score: _, ...t }) => t) } };
     }, true);
     ws("ws:session:end", (p) => {
       const id = sid(p.sessionId);
       topics.endSession(id);
       dropFiles(id);
+      dropGate(`s:${id}`);
       return {};
     }, true);
     ws("ws:session:set", (p) => {
       const id = sid(p.sessionId);
       // 종료·만료된 세션을 대시보드가 옮기면 행이 되살아나 유령 세션이 된다 — 등록된 세션만 받는다
       if (!topics.session(id)) throw new Error(`세션 없음: ${id} (종료·만료됐거나 등록 전)`);
-      topics.setSessionTopic(id, p.topicId == null ? null : Number(p.topicId));
+      // topicIds(여러 개) 또는 topicId(하나, null = 전부 해제). 둘 다 없으면(recommendOff만) 주제는 건드리지 않는다
+      const ids = Array.isArray(p.topicIds) ? nums(p.topicIds)
+        : p.topicId !== undefined ? (p.topicId === null ? [] : [Number(p.topicId)]) : null;
+      if (ids) topics.applyTopics(id, ids, p.add ? "add" : p.remove ? "remove" : "replace");
+      if (p.recommendOff != null) topics.setRecommendOff(id, Boolean(p.recommendOff));
       syncSessionStates(); // 응답의 rev가 동기화 결과를 담도록 먼저 실행 (뒤의 changed()는 변화 없으면 no-op)
-      const { rev, topic } = stateOf(id);
-      return { rev, topic };
+      const { rev, topic, topics: active, recommendOff } = stateOf(id);
+      return { rev, topic, topics: active, recommendOff };
     }, true);
     ws("ws:session", (p) => stateOf(sid(p.sessionId)));
     socket.on("mem:shutdown", (ack) => {

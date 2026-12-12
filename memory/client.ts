@@ -86,10 +86,11 @@ export interface MemoryClient {
   /** parent: 관찰(observe) 기록 시 승격 계보의 canonical 부모 항목 id */
   /** keywords: 기록 모델이 낸 검색 키워드 (쉼표 구분) — 형식이 맞으면 서버가 CLI 보강 대신 쓴다 */
   add(e: NewMemoryEntry & { parent?: number; sessionId?: string; keywords?: string }): Promise<number>;
-  /** add와 같되 유사한 기존 항목(관찰 포함, 최대 3건)을 함께 돌려준다 — area 단어 2개 이상 일치 */
+  /** add와 같되 유사한 기존 항목(관찰 포함, 최대 3건)을 함께 돌려준다 — area 단어 2개 이상 일치.
+   *  topics: 태그할 주제 이름(없는 이름이면 거부, newTopics면 만든다). tagged: 붙인 주제, active: 태그를 생략했을 때 세션의 활성 주제 */
   record(
-    e: NewMemoryEntry & { parent?: number; sessionId?: string; keywords?: string }
-  ): Promise<{ id: number; similar: MemoryEntry[] }>;
+    e: NewMemoryEntry & { parent?: number; sessionId?: string; keywords?: string; topics?: string[]; newTopics?: boolean }
+  ): Promise<{ id: number; similar: MemoryEntry[]; tagged?: string[]; active?: string[] }>;
   update(
     id: number,
     fields: Partial<NewMemoryEntry> & { confirm?: boolean; reverse?: boolean; sessionId?: string; keywords?: string }
@@ -118,18 +119,29 @@ export interface MemoryClient {
   core(): Promise<MemoryEntry[]>;
   /** 마지막 기록 시각 — Stop hook 점검용 */
   stamp(): Promise<string | null>;
-  /** 주제 목록 (ws:board) */
-  topics(): Promise<TopicSummary[]>;
-  createTopic(t: { name: string; description?: string; folders?: string[] }): Promise<number>;
+  /** 주제 목록 (ws:board) — missing·outside: 저장된 폴더 어긋남 (구버전 서버는 없음) */
+  topics(): Promise<(TopicSummary & { missing?: string[]; outside?: string[] })[]>;
+  /** 주제에 태그된 기억 id (ws:topic) — MCP의 topic 필터가 mem:list의 ids로 쓴다 */
+  topicMemberIds(topicId: number): Promise<number[]>;
+  /** sessionId: 폴더 어긋남 경고의 단위 (없으면 소켓 연결 단위) */
+  createTopic(t: { name: string; description?: string; folders?: string[]; parentId?: number | null; sessionId?: string }): Promise<number>;
   /** 추가된 소속 건수 */
   linkTopic(topicId: number, memoryIds: number[]): Promise<number>;
   unlinkTopic(topicId: number, memoryIds: number[]): Promise<number>;
   topicByName(name: string): Promise<Topic | null>;
-  registerSession(p: { sessionId: string; title?: string | null; cwd?: string | null; prompt?: string }): Promise<{ created: boolean }>;
+  /** recommend: 첫 작업 요청의 권장 후보를 요청한다 — 조건을 채우면 응답에 recommend(0–3개)가 실린다 */
+  registerSession(p: {
+    sessionId: string; title?: string | null; cwd?: string | null; prompt?: string; recommend?: boolean;
+  }): Promise<{ created: boolean; recommend?: { topics: { id: number; name: string; description: string; reasons: string[] }[] } }>;
   endSession(sessionId: string): Promise<void>;
   setSessionTopic(sessionId: string, topicId: number | null): Promise<SessionStateFile>;
+  /** 여러 주제 적용 — topicIds 교체(add: 더하기, remove: 빼기), recommendOff: 세션 권장 질문 끄기(단독 가능) */
+  setSessionTopics(
+    sessionId: string,
+    p: { topicIds?: number[]; add?: boolean; remove?: boolean; recommendOff?: boolean }
+  ): Promise<SessionStateFile & { recommendOff: boolean }>;
   /** 세션 행이 없으면 { rev: 0, topic: null, memberIds: [] } */
-  sessionState(sessionId: string): Promise<SessionStateFile & { memberIds: number[] }>;
+  sessionState(sessionId: string): Promise<SessionStateFile & { memberIds: number[]; recommendOff?: boolean }>;
   /** 서버 프로세스 종료 (모든 클라이언트에 영향) */
   shutdown(): Promise<void>;
   close(): void;
@@ -261,13 +273,29 @@ export async function connectMemory(
   };
   // 훅이 매 메시지 호출하는 경로 — 서버가 느려도 세션을 오래 붙잡지 않도록 1.5초
   const ws = (ev: string, payload?: unknown) => req(ev, payload, 1500);
+  // 구버전 서버 판정(스펙 7절) — 새 필드를 처음 쓰는 호출 때 mem:info를 한 번 물어 기억한다.
+  // 접속 때의 프로젝트 확인은 force·external-address에서 건너뛰므로 거기에 기대지 않는다
+  let topicTags: boolean | null = null;
+  const requireTopicTags = async () => {
+    if (topicTags === null) {
+      try {
+        const r = await s.timeout(2000).emitWithAck("mem:info");
+        topicTags = r?.ok === true && r.topicTags === true;
+      } catch {
+        /* 응답이 없으면 이번 호출만 구버전으로 본다 — 일시적 지연을 판정으로 남기지 않는다 */
+      }
+    }
+    if (!topicTags) throw new Error("memory server가 구버전이다 — 서버를 종료한 뒤 다시 시작한다");
+  };
 
   return {
     doc: async () => (await req("mem:doc")).doc ?? null,
     add: async (e) => (await req("mem:add", e)).id,
     record: async (e) => {
+      if (e.topics !== undefined || e.newTopics !== undefined) await requireTopicTags();
       const r = await req("mem:add", e);
-      return { id: r.id, similar: r.similar ?? [] }; // ?? [] — similar를 모르는 구버전 서버
+      // ?? [] — similar를 모르는 구버전 서버. tagged·active는 온 것만 싣는다
+      return { id: r.id, similar: r.similar ?? [], ...(r.tagged && { tagged: r.tagged }), ...(r.active && { active: r.active }) };
     },
     update: async (id, fields) => (await req("mem:update", { id, ...fields })).updated,
     remove: async (id) => (await req("mem:remove", { id })).removed,
@@ -284,20 +312,32 @@ export async function connectMemory(
     core: async () => (await req("mem:core")).rows,
     stamp: async () => (await req("mem:stamp")).stamp ?? null,
     topics: async () => (await ws("ws:board")).topics,
-    createTopic: async (t) => (await ws("ws:topic:create", t)).id,
+    topicMemberIds: async (topicId) => ((await ws("ws:topic", { id: topicId })).members as { id: number }[]).map((m) => m.id),
+    createTopic: async (t) => {
+      if (t.parentId != null) await requireTopicTags();
+      return (await ws("ws:topic:create", t)).id;
+    },
     linkTopic: async (topicId, memoryIds) => (await ws("ws:topic:link", { topicId, memoryIds })).count,
     unlinkTopic: async (topicId, memoryIds) => (await ws("ws:topic:unlink", { topicId, memoryIds })).count,
     topicByName: async (name) =>
       ((await ws("ws:board")).topics as TopicSummary[]).find((t) => t.name === name.trim()) ?? null,
-    registerSession: async (p) => ({ created: Boolean((await ws("ws:session:register", p)).created) }),
+    registerSession: async (p) => {
+      const r = await ws("ws:session:register", p);
+      return { created: Boolean(r.created), ...(r.recommend && { recommend: r.recommend }) };
+    },
     endSession: async (sessionId) => void (await ws("ws:session:end", { sessionId })),
     setSessionTopic: async (sessionId, topicId) => {
       const { rev, topic } = await ws("ws:session:set", { sessionId, topicId });
       return { rev, topic };
     },
+    setSessionTopics: async (sessionId, p) => {
+      await requireTopicTags(); // 0.14.0 서버는 topicIds를 모른 채 주제를 전부 해제한다
+      const { rev, topic, topics, recommendOff } = await ws("ws:session:set", { sessionId, ...p });
+      return { rev, topic, topics, recommendOff };
+    },
     sessionState: async (sessionId) => {
-      const { rev, topic, memberIds } = await ws("ws:session", { sessionId });
-      return { rev, topic, memberIds };
+      const { rev, topic, topics, memberIds, recommendOff } = await ws("ws:session", { sessionId });
+      return { rev, topic, topics, memberIds, recommendOff };
     },
     shutdown: async () => {
       // ack는 서버가 파일 핸들을 놓기 전에 도착할 수 있다 — disconnect까지 기다려야

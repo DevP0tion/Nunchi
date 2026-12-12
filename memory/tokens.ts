@@ -44,6 +44,21 @@ export function promptTokens(prompt: string, max = 8): string[] {
     .slice(0, max);
 }
 
+/** 이름·설명·프롬프트를 같은 방식으로 다듬은 어절 — 기능어를 빼고 조사를 뗀다 (주제 권장·비슷한 이름 판정) */
+export const words = (s: string): Set<string> => new Set(promptTokens(s, Infinity).map((w) => stem(w).toLowerCase()));
+
+/** 비슷한 주제 이름 — 공백을 뺀 이름이 서로 포함 관계이거나 다듬은 어절이 하나 이상 같다.
+ *  store(기록의 없는 태그)와 MCP(ask의 새 주제 이름)가 같은 판정을 쓴다 */
+export function similarNames(name: string, candidates: string[], max = 5): string[] {
+  const flat = (s: string) => s.replace(/\s+/g, "").toLowerCase();
+  const key = flat(name);
+  const mine = words(name);
+  if (!key) return [];
+  return candidates
+    .filter((n) => flat(n).includes(key) || key.includes(flat(n)) || [...words(n)].some((w) => mine.has(w)))
+    .slice(0, max);
+}
+
 const WORDING = /(표현|문구|말투|문장|어휘|단어)\S*\s.*?(바꿔|바꾸|개선|고쳐|다듬|검수|제거|알맞)/s;
 const APPROVAL = new Set(
   "네 예 응 그래 좋아 좋아요 오케이 ok okay yes 승인 진행 확정 정상 계속 시작 호출 질문 도구 질문도구 계획 수립 작성 설계 이대로 하되 알겠어 맞아".split(" ")

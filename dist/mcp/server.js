@@ -10591,7 +10591,8 @@ function loadConfig(projectDir) {
     port: Number.isFinite(merged.port) ? merged.port : null,
     "external-address": typeof merged["external-address"] === "string" && merged["external-address"].trim() ? merged["external-address"].trim() : null,
     "policy-priority": normalizePriority(merged["policy-priority"]),
-    "check-agent-calls": Number.isInteger(merged["check-agent-calls"]) && merged["check-agent-calls"] >= 0 ? merged["check-agent-calls"] : DEFAULTS["check-agent-calls"]
+    "check-agent-calls": Number.isInteger(merged["check-agent-calls"]) && merged["check-agent-calls"] >= 0 ? merged["check-agent-calls"] : DEFAULTS["check-agent-calls"],
+    "topic-recommend": merged["topic-recommend"] !== false
   };
 }
 function normalizePriority(v) {
@@ -10631,6 +10632,7 @@ var init_config = __esm(() => {
   PLUGIN_ROOT = fileURLToPath(new URL(BUNDLED ? "../../" : "../", import.meta.url));
   DEFAULTS = {
     "check-agent-calls": 4,
+    "topic-recommend": true,
     "auto-start": true,
     path: ".claude/nunchi",
     port: null,
@@ -10851,12 +10853,25 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
     return res;
   };
   const ws = (ev, payload) => req(ev, payload, 1500);
+  let topicTags = null;
+  const requireTopicTags = async () => {
+    if (topicTags === null) {
+      try {
+        const r = await s.timeout(2000).emitWithAck("mem:info");
+        topicTags = r?.ok === true && r.topicTags === true;
+      } catch {}
+    }
+    if (!topicTags)
+      throw new Error("memory server\uAC00 \uAD6C\uBC84\uC804\uC774\uB2E4 \u2014 \uC11C\uBC84\uB97C \uC885\uB8CC\uD55C \uB4A4 \uB2E4\uC2DC \uC2DC\uC791\uD55C\uB2E4");
+  };
   return {
     doc: async () => (await req("mem:doc")).doc ?? null,
     add: async (e) => (await req("mem:add", e)).id,
     record: async (e) => {
+      if (e.topics !== undefined || e.newTopics !== undefined)
+        await requireTopicTags();
       const r = await req("mem:add", e);
-      return { id: r.id, similar: r.similar ?? [] };
+      return { id: r.id, similar: r.similar ?? [], ...r.tagged && { tagged: r.tagged }, ...r.active && { active: r.active } };
     },
     update: async (id, fields) => (await req("mem:update", { id, ...fields })).updated,
     remove: async (id) => (await req("mem:remove", { id })).removed,
@@ -10873,19 +10888,32 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
     core: async () => (await req("mem:core")).rows,
     stamp: async () => (await req("mem:stamp")).stamp ?? null,
     topics: async () => (await ws("ws:board")).topics,
-    createTopic: async (t) => (await ws("ws:topic:create", t)).id,
+    topicMemberIds: async (topicId) => (await ws("ws:topic", { id: topicId })).members.map((m) => m.id),
+    createTopic: async (t) => {
+      if (t.parentId != null)
+        await requireTopicTags();
+      return (await ws("ws:topic:create", t)).id;
+    },
     linkTopic: async (topicId, memoryIds) => (await ws("ws:topic:link", { topicId, memoryIds })).count,
     unlinkTopic: async (topicId, memoryIds) => (await ws("ws:topic:unlink", { topicId, memoryIds })).count,
     topicByName: async (name) => (await ws("ws:board")).topics.find((t) => t.name === name.trim()) ?? null,
-    registerSession: async (p) => ({ created: Boolean((await ws("ws:session:register", p)).created) }),
+    registerSession: async (p) => {
+      const r = await ws("ws:session:register", p);
+      return { created: Boolean(r.created), ...r.recommend && { recommend: r.recommend } };
+    },
     endSession: async (sessionId) => void await ws("ws:session:end", { sessionId }),
     setSessionTopic: async (sessionId, topicId) => {
       const { rev, topic } = await ws("ws:session:set", { sessionId, topicId });
       return { rev, topic };
     },
+    setSessionTopics: async (sessionId, p) => {
+      await requireTopicTags();
+      const { rev, topic, topics, recommendOff } = await ws("ws:session:set", { sessionId, ...p });
+      return { rev, topic, topics, recommendOff };
+    },
     sessionState: async (sessionId) => {
-      const { rev, topic, memberIds } = await ws("ws:session", { sessionId });
-      return { rev, topic, memberIds };
+      const { rev, topic, topics, memberIds, recommendOff } = await ws("ws:session", { sessionId });
+      return { rev, topic, topics, memberIds, recommendOff };
     },
     shutdown: async () => {
       const gone = new Promise((resolve) => {
@@ -23537,11 +23565,72 @@ class StdioServerTransport {
 
 // mcp/server.ts
 init_client();
+
+// memory/tokens.ts
+var JOSA = /(\uC5D0\uC11C|\uC73C\uB85C|\uC5D0\uAC8C|\uAE4C\uC9C0|\uBD80\uD130|\uCC98\uB7FC|\uBCF4\uB2E4|\uD55C\uD14C|\uC774\uB098|\uC774\uB791|\uD558\uACE0|[\uC740\uB294\uC774\uAC00\uC744\uB97C\uC758\uC5D0\uB3C4\uB9CC\uC640\uACFC\uB85C\uB791])$/;
+var stem = (w) => {
+  const s = w.replace(JOSA, "");
+  return s !== w && [...s].length >= 2 ? s : w;
+};
+var STOP_KO = new Set(("\uC5D0\uC11C \uC73C\uB85C \uC5D0\uAC8C \uAE4C\uC9C0 \uBD80\uD130 \uCC98\uB7FC \uBCF4\uB2E4 \uD558\uACE0 \uAC19\uC740 \uAC19\uC774 \uC54A\uB294 \uC54A\uC740 \uC54A\uACE0 \uC544\uB2C8\uB77C \uC544\uB2C8\uACE0 \uD558\uB294 \uD558\uAC8C \uD574\uC11C \uD574\uC918 \uD574\uC8FC\uC138\uC694 \uD558\uC790 \uD560\uB798 " + "\uC2F6\uC5B4 \uC2F6\uB2E4 \uC788\uB294 \uC788\uB2E4 \uC5C6\uB294 \uC5C6\uB2E4 \uC774\uB7F0 \uADF8\uB7F0 \uC800\uB7F0 \uC5B4\uB5A4 \uC774\uAC83 \uADF8\uAC83 \uC9C0\uAE08 \uD604\uC7AC \uC774\uBC88 \uC774\uC804 \uB2E4\uC74C \uBAA8\uB450 \uC804\uBD80 \uC804\uCCB4 \uC804\uCCB4\uC801 \uC5EC\uC804\uD788 " + "\uADF8\uB798\uC11C \uADF8\uB9AC\uACE0 \uADF8\uB7F0\uB370 \uD558\uC9C0\uB9CC \uB610\uB294 \uD639\uC740 \uD2B9\uD788 \uB2E4\uB978 \uC815\uB3C4 \uB0B4\uAC00 \uC6B0\uB9AC \uC774\uC81C \uC880 \uB354 \uC798 \uB2E4\uC2DC \uBC14\uB85C \uADF8\uB0E5 \uADF8\uB300\uB85C \uAC00\uB2A5 \uAC00\uB2A5\uD560\uAE4C " + "\uB300\uD55C \uC704\uD55C \uD1B5\uD574 \uAD00\uB828 \uACBD\uC6B0 \uBD80\uBD84").split(" "));
+var ASCII = /^[\x00-\x7f]+$/;
+function stripHandoff(typed) {
+  if (!/^Background \(from the session that started this one\):/.test(typed))
+    return typed;
+  return typed.replace(/^.*\n?/, "").replace(/^Task:[ \t]*$/m, " ").split(/\nShared notes folder for this group of sessions/)[0].trim();
+}
+function promptTokens(prompt, max = 8) {
+  const text = prompt.replace(/https?:\/\/\S+/g, " ").replace(/[A-Za-z]:[\\/][^\s`'")\]]*/g, " ");
+  return [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2))].filter((t) => {
+    const s = stem(t);
+    if (STOP_KO.has(s) || STOP_KO.has(t))
+      return false;
+    return !ASCII.test(s) || s.length >= 4 || /^[A-Za-z]{2,3}$/.test(s);
+  }).sort((a, b) => +/^[A-Za-z]{3}$/.test(a) - +/^[A-Za-z]{3}$/.test(b)).slice(0, max);
+}
+var words = (s) => new Set(promptTokens(s, Infinity).map((w) => stem(w).toLowerCase()));
+function similarNames(name, candidates, max = 5) {
+  const flat = (s) => s.replace(/\s+/g, "").toLowerCase();
+  const key = flat(name);
+  const mine = words(name);
+  if (!key)
+    return [];
+  return candidates.filter((n) => flat(n).includes(key) || key.includes(flat(n)) || [...words(n)].some((w) => mine.has(w))).slice(0, max);
+}
+var WORDING = /(\uD45C\uD604|\uBB38\uAD6C|\uB9D0\uD22C|\uBB38\uC7A5|\uC5B4\uD718|\uB2E8\uC5B4)\S*\s.*?(\uBC14\uAFD4|\uBC14\uAFB8|\uAC1C\uC120|\uACE0\uCCD0|\uB2E4\uB4EC|\uAC80\uC218|\uC81C\uAC70|\uC54C\uB9DE)/s;
+var APPROVAL = new Set("\uB124 \uC608 \uC751 \uADF8\uB798 \uC88B\uC544 \uC88B\uC544\uC694 \uC624\uCF00\uC774 ok okay yes \uC2B9\uC778 \uC9C4\uD589 \uD655\uC815 \uC815\uC0C1 \uACC4\uC18D \uC2DC\uC791 \uD638\uCD9C \uC9C8\uBB38 \uB3C4\uAD6C \uC9C8\uBB38\uB3C4\uAD6C \uACC4\uD68D \uC218\uB9BD \uC791\uC131 \uC124\uACC4 \uC774\uB300\uB85C \uD558\uB418 \uC54C\uACA0\uC5B4 \uB9DE\uC544".split(" "));
+function skipsSearch(prompt) {
+  const n = [...prompt].length;
+  if (n <= 150 && WORDING.test(prompt))
+    return true;
+  return n <= 20 && promptTokens(prompt, Infinity).every((w) => APPROVAL.has(w.replace(/(\uC73C\uB85C|\uB85C|\uC744|\uB97C|\uC740|\uB294|\uC774|\uAC00)$/, "")));
+}
+
+// mcp/server.ts
 init_config();
 
 // hooks/topic.ts
 init_config();
+
+// memory/paths.ts
 import { isAbsolute as isAbsolute2, resolve as resolve2 } from "path";
+function norm(projectDir, p) {
+  const slashed = p.replace(/\\/g, "/");
+  const abs = isAbsolute2(slashed) ? resolve2(slashed) : resolve2(projectDir, slashed);
+  const out = abs.replace(/\\/g, "/");
+  return process.platform === "win32" ? out.toLowerCase() : out;
+}
+function inWorkspace(projectDir, folders, filePath) {
+  if (!folders.length)
+    return true;
+  const file = norm(projectDir, filePath);
+  return folders.some((f) => {
+    const folder = norm(projectDir, f);
+    return file === folder || file.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
+  });
+}
+
+// hooks/topic.ts
 var CORE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 '\uBC8C\uC8FC\uB294 \uAC83'\xB7'\uAD8C\uC7A5(\uBC29\uBC95)' \uC2E0\uB8B0\uB3C4 \uB192\uC74C(3+). \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
 var CORE_OUTSIDE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 \uC8FC\uC81C \uBC16, \uC804\uBB38\uC740 nunchi_list(ids)\uB85C \uC870\uD68C. \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
 var TOPIC_LIST_MAX = 20;
@@ -23607,21 +23696,6 @@ ${outside.map((r) => `- #${r.id} \xB7 ${r.area}`).join(`
   return blocks.join(`
 
 `);
-}
-function norm(projectDir, p) {
-  const slashed = p.replace(/\\/g, "/");
-  const abs = isAbsolute2(slashed) ? resolve2(slashed) : resolve2(projectDir, slashed);
-  const out = abs.replace(/\\/g, "/");
-  return process.platform === "win32" ? out.toLowerCase() : out;
-}
-function inWorkspace(projectDir, folders, filePath) {
-  if (!folders.length)
-    return true;
-  const file = norm(projectDir, filePath);
-  return folders.some((f) => {
-    const folder = norm(projectDir, f);
-    return file === folder || file.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
-  });
 }
 
 // memory/session-state.ts
@@ -23739,11 +23813,18 @@ var rule = stringType().max(500).describe("\uBB34\uC5C7\uC744 \uD55C\uB2E4 / \uC
 var kind = enumType(["level", "method"]).describe("section: recommend\uC77C \uB54C \uD544\uC218\uB85C \uACE0\uB978\uB2E4 \u2014 level=\uAC15\uB3C4 \uAD8C\uACE0(\uACFC\uC789\uC774\uC5C8\uC74C: \uC774 \uC0C1\uD669\uC5D0\uC120 \uC774 \uC218\uC900\uC73C\uB85C \uD55C\uB2E4), method=\uBC29\uBC95 \uAE30\uB85D(\uD310\uB2E8\uBCF4\uB2E4 \uACB0\uACFC\uAC00 \uC88B\uC558\uB358 \uC811\uADFC\xB7\uC0AC\uC6A9\uC790\uAC00 \uC88B\uB2E4\uACE0 \uD55C \uBC29\uC2DD: \uC774\uB807\uAC8C \uD55C\uB2E4)");
 var evidence = stringType().max(200).describe("YYYY-MM-DD \uC2E4\uC81C\uB85C \uC788\uC5C8\uB358 \uC77C 1\uC904 \u2014 200\uC790 \uC774\uB0B4");
 var keywords = stringType().max(300).optional().describe("\uAC80\uC0C9 \uD0A4\uC6CC\uB4DC \u2014 \uC6D0\uBB38\uC5D0 \uC5C6\uB294 \uC720\uC758\uC5B4\xB7\uAD00\uB828\uC5B4\xB7\uD55C/\uC601 \uBCC0\uD615 3~10\uAC1C\uB97C \uC27C\uD45C\uB85C \uAD6C\uBD84. \uB0B4\uC6A9(area\xB7rule\xB7evidence)\uC744 \uC0C8\uB85C \uC4F0\uAC70\uB098 \uACE0\uCE60 \uB54C \uD568\uAED8 \uB0B8\uB2E4");
-var session_id = stringType().optional().describe("SessionStart\uAC00 \uC8FC\uC785\uD55C \uC774 \uC138\uC158 id \u2014 \uC8FC\uC81C \uC790\uB3D9 \uC18C\uC18D\xB7\uC8FC\uC81C \uC2E0\uB8B0\uB3C4\xB7\uC8FC\uC81C \uC6B0\uC120 \uAC80\uC0C9\uC5D0 \uC4F0\uC778\uB2E4");
+var session_id = stringType().optional().describe("SessionStart\uAC00 \uC8FC\uC785\uD55C \uC774 \uC138\uC158 id \u2014 \uC8FC\uC81C \uC2E0\uB8B0\uB3C4\xB7\uC8FC\uC81C \uC6B0\uC120 \uAC80\uC0C9\xB7\uD0DC\uADF8 \uC548\uB0B4\uC5D0 \uC4F0\uC778\uB2E4");
+var topic = stringType().max(60).optional().describe("\uC774 \uC8FC\uC81C \uD0DC\uADF8\uAC00 \uBD99\uC740 \uAE30\uC5B5\uB9CC \uBCF8\uB2E4 (\uC8FC\uC81C \uC774\uB984)");
 var server = new McpServer({ name: "nunchi", version: VERSION });
+async function topicIdOf(m, name) {
+  const t = await m.topicByName(name);
+  if (!t)
+    throw new Error(`\uC8FC\uC81C \uC5C6\uC74C: ${name}`);
+  return t.id;
+}
 var SIMILAR_NEXT = "similar\uC758 \uAC01 \uD6C4\uBCF4\uAC00 \uBC29\uAE08 \uAE30\uB85D\uD55C \uD56D\uBAA9\uACFC \uC5B4\uB5A4 \uAD00\uACC4\uC778\uC9C0 \uBCF4\uACE0 \uC870\uCE58\uD55C\uB2E4. " + "\uAC19\uC740 \uC2E0\uD638\uC774\uACE0 \uD6C4\uBCF4\uAC00 \uBBF8\uC2B9\uACA9 \uAD00\uCC30: \uBC29\uAE08 \uAC83\uB3C4 \uAD00\uCC30\uC774\uBA74 nunchi_update(promote, id: \uD6C4\uBCF4, sources: [\uC0C8 id], \uC0C8 \uD56D\uBAA9 \uB0B4\uC6A9), " + "\uBC29\uAE08 \uAC83\uC774 \uBCF4\uC815 \uD56D\uBAA9\xB7\uC791\uC5C5 \uAE30\uB85D\uC774\uBA74 nunchi_update(promote, id: \uD6C4\uBCF4, into: \uC0C8 id). " + "\uAC19\uC740 \uC2E0\uD638\uC774\uACE0 \uBC29\uAE08 \uAC83\uC774 \uAD00\uCC30\xB7\uD6C4\uBCF4\uAC00 \uBCF4\uC815 \uD56D\uBAA9: nunchi_update(promote, id: \uC0C8 id, into: \uD6C4\uBCF4) \uD6C4 confirm(\uD6C4\uBCF4). " + "\uAC19\uC740 \uADDC\uCE59\uC758 \uC911\uBCF5: confirm(\uD6C4\uBCF4) \uD6C4 remove(\uC0C8 id) \u2014 \uBC29\uAE08 \uAC83\uC774 '\uBC8C\uC8FC\uB294 \uAC83'\uC774\uBA74 \uC0AC\uC6A9\uC790\uC5D0\uAC8C \uD655\uC778\uBC1B\uACE0 \uC9C0\uC6B4\uB2E4. " + "\uD6C4\uC18D\xB7\uAD00\uB828: nunchi_update(link, id: \uC0C8 id, refs: [\uD6C4\uBCF4]). \uBB34\uAD00\uD558\uBA74 \uC870\uCE58 \uC5C6\uC74C.";
 server.registerTool("nunchi_record", {
-  description: "\uD310\uB2E8 \uC5B4\uAE0B\uB0A8(\uC5D0\uC774\uC804\uD2B8\uC758 \uD310\uB2E8\uACFC \uC2E4\uC81C \uACB0\uACFC\uC758 \uBD88\uC77C\uCE58)\uC744 \uBCF4\uC815 DB\uC5D0 \uC2E0\uADDC \uAE30\uB85D\uD55C\uB2E4. \uACFC\uC789\uC774\uC5C8\uC74C\u2192recommend(kind: level), \uD310\uB2E8\uBCF4\uB2E4 \uACB0\uACFC\uAC00 \uC88B\uC558\uC74C\xB7\uC0AC\uC6A9\uC790\uAC00 \uC88B\uB2E4\uACE0 \uD568\u2192recommend(kind: method), \uACFC\uC18C\uC600\uC74C\u2192punish, \uD658\uACBD \uD2B9\uC774\uC0AC\uD56D\u2192env. \uADFC\uAC70\uB294 \uBC18\uB4DC\uC2DC \uC2E4\uC81C \uC0AC\uAC74 1\uC904(YYYY-MM-DD \uD3EC\uD568) \u2014 \uC77C\uBC18\uB860 \uAE08\uC9C0. \uAC19\uC740 \uADDC\uCE59\uC774 \uC774\uBBF8 \uC788\uC73C\uBA74 \uB300\uC2E0 nunchi_update(confirm)\uB97C \uC4F8 \uAC83. \uC644\uACB0\uB41C \uC791\uC5C5\uC758 \uD50C\uB808\uC774\uBD81\uC740 section: task\uB85C \uAE30\uB85D\uD55C\uB2E4 \u2014 area='[\uC791\uC5C5\uC720\uD615: \uC0C1\uD669]', rule='\uC811\uADFC: \uC808\uCC28 / \uC8FC\uC758: \uD568\uC815', evidence='YYYY-MM-DD \uACB0\uACFC 1\uC904'. \uC720\uC0AC task \uD56D\uBAA9\uC774 \uC774\uBBF8 \uC788\uC73C\uBA74 record \uB300\uC2E0 nunchi_update(edit \uAD50\uC815 / confirm \uC7AC\uD655\uC778). \uAC80\uC99D\uB418\uC9C0 \uC54A\uC740 \uC5B4\uAE0B\uB0A8 \uC758\uC2EC\uC740 section: observe\uB85C \uAD00\uCC30\uB9CC \uB0A8\uAE34\uB2E4(\uBD80\uB2F4 \uC5C6\uC74C, \uC790\uB3D9 \uBD88\uB7EC\uC624\uAE30 \uC81C\uC678) \u2014 \uAD00\uB828 \uAE30\uC874 \uD56D\uBAA9\uC774 \uC788\uC73C\uBA74 parent\uB85C \uACC4\uBCF4\uB97C \uC5F0\uACB0\uD55C\uB2E4. \uC751\uB2F5\uC5D0 similar(area\uAC00 \uBE44\uC2B7\uD55C \uAE30\uC874 \uD56D\uBAA9, \uAD00\uCC30 \uD3EC\uD568)\uAC00 \uC624\uBA74 next \uC548\uB0B4\uB300\uB85C \uC2B9\uACA9\xB7\uC5F0\uACB0\uD55C\uB2E4.",
+  description: "\uD310\uB2E8 \uC5B4\uAE0B\uB0A8(\uC5D0\uC774\uC804\uD2B8\uC758 \uD310\uB2E8\uACFC \uC2E4\uC81C \uACB0\uACFC\uC758 \uBD88\uC77C\uCE58)\uC744 \uBCF4\uC815 DB\uC5D0 \uC2E0\uADDC \uAE30\uB85D\uD55C\uB2E4. \uACFC\uC789\uC774\uC5C8\uC74C\u2192recommend(kind: level), \uD310\uB2E8\uBCF4\uB2E4 \uACB0\uACFC\uAC00 \uC88B\uC558\uC74C\xB7\uC0AC\uC6A9\uC790\uAC00 \uC88B\uB2E4\uACE0 \uD568\u2192recommend(kind: method), \uACFC\uC18C\uC600\uC74C\u2192punish, \uD658\uACBD \uD2B9\uC774\uC0AC\uD56D\u2192env. \uADFC\uAC70\uB294 \uBC18\uB4DC\uC2DC \uC2E4\uC81C \uC0AC\uAC74 1\uC904(YYYY-MM-DD \uD3EC\uD568) \u2014 \uC77C\uBC18\uB860 \uAE08\uC9C0. \uAC19\uC740 \uADDC\uCE59\uC774 \uC774\uBBF8 \uC788\uC73C\uBA74 \uB300\uC2E0 nunchi_update(confirm)\uB97C \uC4F8 \uAC83. \uC644\uACB0\uB41C \uC791\uC5C5\uC758 \uD50C\uB808\uC774\uBD81\uC740 section: task\uB85C \uAE30\uB85D\uD55C\uB2E4 \u2014 area='[\uC791\uC5C5\uC720\uD615: \uC0C1\uD669]', rule='\uC811\uADFC: \uC808\uCC28 / \uC8FC\uC758: \uD568\uC815', evidence='YYYY-MM-DD \uACB0\uACFC 1\uC904'. \uC720\uC0AC task \uD56D\uBAA9\uC774 \uC774\uBBF8 \uC788\uC73C\uBA74 record \uB300\uC2E0 nunchi_update(edit \uAD50\uC815 / confirm \uC7AC\uD655\uC778). \uAC80\uC99D\uB418\uC9C0 \uC54A\uC740 \uC5B4\uAE0B\uB0A8 \uC758\uC2EC\uC740 section: observe\uB85C \uAD00\uCC30\uB9CC \uB0A8\uAE34\uB2E4(\uBD80\uB2F4 \uC5C6\uC74C, \uC790\uB3D9 \uBD88\uB7EC\uC624\uAE30 \uC81C\uC678) \u2014 \uAD00\uB828 \uAE30\uC874 \uD56D\uBAA9\uC774 \uC788\uC73C\uBA74 parent\uB85C \uACC4\uBCF4\uB97C \uC5F0\uACB0\uD55C\uB2E4. \uC751\uB2F5\uC5D0 similar(area\uAC00 \uBE44\uC2B7\uD55C \uAE30\uC874 \uD56D\uBAA9, \uAD00\uCC30 \uD3EC\uD568)\uAC00 \uC624\uBA74 next \uC548\uB0B4\uB300\uB85C \uC2B9\uACA9\xB7\uC5F0\uACB0\uD55C\uB2E4. \uB9DE\uB294 \uC8FC\uC81C\uAC00 \uC788\uC73C\uBA74 topics(\uC8FC\uC81C \uC774\uB984)\uB85C \uD0DC\uADF8\uD55C\uB2E4 \u2014 \uC9C0\uC815\uD558\uC9C0 \uC54A\uC73C\uBA74 \uD0DC\uADF8 \uC5C6\uC774 \uAE30\uB85D\uB418\uACE0, \uC5C6\uB294 \uC774\uB984\uC740 \uAE30\uB85D \uC804\uCCB4\uAC00 \uAC70\uBD80\uB418\uBA70 \uBE44\uC2B7\uD55C \uC8FC\uC81C\uB97C \uC54C\uB824 \uC900\uB2E4(\uC0C8\uB85C \uB9CC\uB4E4\uB824\uBA74 new_topics: true).",
   inputSchema: {
     section,
     area,
@@ -23752,17 +23833,24 @@ server.registerTool("nunchi_record", {
     kind: kind.optional(),
     keywords,
     parent: numberType().int().optional().describe("observe \uAE30\uB85D \uC2DC \uAD00\uB828 \uAE30\uC874 \uD56D\uBAA9 id \u2014 \uC2B9\uACA9 \uACC4\uBCF4\uC758 canonical \uBD80\uBAA8 (\uC120\uD0DD)"),
+    topics: arrayType(stringType().max(60)).optional().describe("\uD0DC\uADF8\uD560 \uC8FC\uC81C \uC774\uB984\uB4E4 \u2014 \uC9C0\uC815\uD55C \uC8FC\uC81C\uC5D0\uB9CC \uBD99\uB294\uB2E4"),
+    new_topics: booleanType().optional().describe("true\uBA74 topics\uC758 \uC5C6\uB294 \uC774\uB984\uC744 \uC0C8 \uC8FC\uC81C(\uC774\uB984\uB9CC)\uB85C \uB9CC\uB4E4\uACE0 \uD0DC\uADF8\uD55C\uB2E4"),
     session_id
   }
-}, async ({ session_id: sessionId, ...a }) => {
+}, async ({ session_id: sessionId, new_topics: newTopics, ...a }) => {
   try {
-    const { id, similar } = await (await mem()).record({ ...a, sessionId });
+    const { id, similar, tagged, active } = await (await mem()).record({ ...a, newTopics, sessionId });
+    const extra = {
+      ...tagged?.length && { tagged },
+      ...active?.length && { note: `\uD0DC\uADF8 \uC5C6\uC74C \u2014 \uC801\uC6A9 \uC911\uC778 \uC8FC\uC81C: ${active.join(", ")}. \uB9DE\uB294 \uAC83\uC774 \uC788\uC73C\uBA74 nunchi_topic(link)\uB85C \uBD99\uC778\uB2E4` }
+    };
     if (!similar.length)
-      return ok({ id });
+      return ok({ id, ...extra });
     return ok({
       id,
       similar: similar.map(({ id, section, kind, confidence, area, rule }) => ({ id, section, kind, confidence, area, rule })),
-      next: SIMILAR_NEXT
+      next: SIMILAR_NEXT,
+      ...extra
     });
   } catch (e) {
     return fail(e);
@@ -23827,11 +23915,17 @@ server.registerTool("nunchi_search", {
     queries: arrayType(stringType()).min(1).describe("\uD655\uC7A5 \uCFFC\uB9AC 2-5\uAC1C \uAD8C\uC7A5"),
     section: section.optional(),
     limit: numberType().int().min(1).max(20).optional().describe("\uAE30\uBCF8 3"),
+    topic,
     session_id
   }
-}, async ({ queries, section: sec, limit, session_id: sessionId }) => {
+}, async ({ queries, section: sec, limit, topic: name, session_id: sessionId }) => {
   try {
-    return ok({ rows: await (await mem()).search(queries, { sections: sec ? [sec] : undefined, limit, sessionId }) });
+    const m = await mem();
+    const sections = sec ? [sec] : undefined;
+    if (!name)
+      return ok({ rows: await m.search(queries, { sections, limit, sessionId }) });
+    const rows = await m.search(queries, { sections, limit, topicId: await topicIdOf(m, name) });
+    return ok({ rows: rows.filter((r) => r.topic) });
   } catch (e) {
     return fail(e);
   }
@@ -23842,46 +23936,178 @@ server.registerTool("nunchi_list", {
     section: section.optional(),
     minConfidence: numberType().int().min(1).optional(),
     tree: numberType().int().optional().describe("\uC9C0\uC815 \uC2DC \uD574\uB2F9 \uD56D\uBAA9\uC758 \uAD00\uACC4 \uD2B8\uB9AC(entry/parent/sources/promotedTo/domain/siblings/refs)\uB9CC \uBC18\uD658"),
-    ids: arrayType(numberType().int()).optional().describe("\uC9C0\uC815 \uC2DC \uC774 id\uB4E4\uC758 \uD56D\uBAA9 \uC804\uBB38\uB9CC \uBC18\uD658 (\uC8FC\uC785\uB41C `#id \xB7 area` \uC904\uC758 \uC804\uBB38 \uC870\uD68C\uC6A9)")
+    ids: arrayType(numberType().int()).optional().describe("\uC9C0\uC815 \uC2DC \uC774 id\uB4E4\uC758 \uD56D\uBAA9 \uC804\uBB38\uB9CC \uBC18\uD658 (\uC8FC\uC785\uB41C `#id \xB7 area` \uC904\uC758 \uC804\uBB38 \uC870\uD68C\uC6A9)"),
+    topic
   }
-}, async ({ tree, ...opts }) => {
+}, async ({ tree, topic: name, ...opts }) => {
   try {
     const m = await mem();
     if (tree !== undefined)
       return ok({ tree: await m.tree(tree) });
+    if (name) {
+      const members = await m.topicMemberIds(await topicIdOf(m, name));
+      opts.ids = opts.ids ? opts.ids.filter((id) => members.includes(id)) : members;
+    }
     return ok({ rows: await m.list(opts) });
   } catch (e) {
     return fail(e);
   }
 });
+function markDelivered(sessionId, rev) {
+  try {
+    writeDelivered(resolveDocDir(projectDir, loadConfig(projectDir)), sessionId, null, rev);
+  } catch {}
+}
+var ASK_TIMEOUT_MS = Number(process.env.NUNCHI_ASK_TIMEOUT_MS) || 120000;
+var ASK_NO_ANSWER = "\uB2F5\uC744 \uBC1B\uC9C0 \uBABB\uD588\uB2E4 \u2014 \uB2E4\uC2DC \uBB3B\uC9C0 \uC54A\uACE0 \uC8FC\uC81C \uC5C6\uC774 \uC9C4\uD589\uD55C\uB2E4. \uC0AC\uC6A9\uC790\uAC00 \uC9C0\uCF1C\uBCF4\uC9C0 \uC54A\uB294 \uC2E4\uD589\uC774\uBA74 1\uBC88 \uAE30\uC874 \uC8FC\uC81C\uB97C nunchi_topic(set)\uC73C\uB85C \uC801\uC6A9\uD558\uACE0 \uBCF4\uACE0\uC5D0 \uC801\uB294\uB2E4";
+var ASK_UNSUPPORTED = '\uC9C1\uC811 \uBB3B\uC9C0 \uBABB\uD588\uB2E4 \u2014 \uC9C8\uBB38 \uB3C4\uAD6C(AskUserQuestion, \uBCF5\uC218 \uC120\uD0DD, "\uC801\uC6A9 \uC548 \uD568"\uACFC "\uC774 \uC138\uC158\uC5D0\uC11C \uBB3B\uC9C0 \uC54A\uAE30" \uD3EC\uD568)\uB85C \uBB3B\uACE0, ' + "\uACE0\uB978 \uC8FC\uC81C\uB294 nunchi_topic(set, names, add)(\uC0C8 \uC8FC\uC81C\uB294 create \uB4A4)\uB85C \uC801\uC6A9\uD55C\uB2E4. \uC9C8\uBB38 \uB3C4\uAD6C\uAC00 \uC5C6\uC73C\uBA74 \uC77C\uBC18 \uC751\uB2F5\uC73C\uB85C \uBB3B\uB294\uB2E4";
+async function askTopics(m, sessionId, names, proposals, newTopics) {
+  const all = await m.topics();
+  const byName = new Map(all.map((t) => [t.name, t]));
+  const existing = [];
+  const fresh = [];
+  const push = (list, o) => {
+    if (![...existing, ...fresh].some((x) => x.name === o.name))
+      list.push(o);
+  };
+  for (const n of names) {
+    const t = byName.get(n.trim());
+    if (!t)
+      return fail(`\uC8FC\uC81C \uC5C6\uC74C: ${n}`);
+    push(existing, { id: t.id, name: t.name, description: t.description });
+  }
+  for (const p of proposals) {
+    const t = byName.get(p.name.trim());
+    if (t)
+      push(existing, { id: t.id, name: t.name, description: t.description });
+    else if (!p.name.trim())
+      return fail("proposals\uC758 \uC774\uB984\uC774 \uBE44\uC5B4 \uC788\uB2E4");
+    else
+      push(fresh, { id: null, name: p.name.trim(), description: p.description });
+  }
+  const total = existing.length + fresh.length;
+  if (total < 1 || total > 3)
+    return fail(`\uC120\uD0DD\uC9C0\uB294 names\uC640 proposals\uB97C \uD569\uCCD0 1\u20133\uAC1C\uB2E4 (\uC9C0\uAE08 ${total}\uAC1C)`);
+  if (existing.length < 3 && !fresh.length)
+    return fail("\uAE30\uC874 \uC8FC\uC81C\uAC00 3\uAC1C \uBBF8\uB9CC\uC774\uBA74 proposals\uC5D0 \uC0C8 \uC8FC\uC81C\uB97C 1\uAC1C \uC774\uC0C1 \uB123\uB294\uB2E4");
+  if (!newTopics) {
+    const like = [...new Set(fresh.flatMap((o) => similarNames(o.name, all.map((t) => t.name))))];
+    if (like.length)
+      return fail(`\uBE44\uC2B7\uD55C \uAE30\uC874 \uC8FC\uC81C: ${like.join(", ")} \u2014 names\uC5D0 \uB123\uAC70\uB098 new_topics: true\uB85C \uB2E4\uC2DC \uBCF4\uB0B8\uB2E4`);
+  }
+  if ((await m.setSessionTopics(sessionId, {})).recommendOff)
+    return plain("\uC774 \uC138\uC158\uC740 \uAD8C\uC7A5 \uC9C8\uBB38\uC774 \uAEBC\uC838 \uC788\uB2E4");
+  const options = [...existing, ...fresh];
+  const title = (o) => o.id === null ? `\uC0C8 \uC8FC\uC81C: ${o.name}` : o.name;
+  const list = options.map((o, i) => `${i + 1}. ${title(o)}${o.description ? ` \u2014 ${o.description}` : ""}`).join(`
+`);
+  if (!server.server.getClientCapabilities()?.elicitation?.form)
+    return plain(`${list}
+${ASK_UNSUPPORTED}`);
+  const properties = {};
+  options.forEach((o, i) => {
+    properties[`t${i + 1}`] = { type: "boolean", title: title(o), description: o.description, default: false };
+  });
+  properties.off = { type: "boolean", title: "\uC774 \uC138\uC158\uC5D0\uC11C \uBB3B\uC9C0 \uC54A\uAE30", description: "\uC774 \uC138\uC158\uC5D0\uC11C\uB294 \uC8FC\uC81C\uB97C \uB2E4\uC2DC \uBB3B\uC9C0 \uC54A\uB294\uB2E4", default: false };
+  let res;
+  try {
+    res = await server.server.elicitInput({ message: "\uC774 \uC791\uC5C5\uC5D0 \uC801\uC6A9\uD560 \uC8FC\uC81C\uB97C \uACE0\uB978\uB2E4 (\uC5EC\uB7EC \uAC1C \uAC00\uB2A5, \uACE0\uB974\uC9C0 \uC54A\uC73C\uBA74 \uC801\uC6A9\uD558\uC9C0 \uC54A\uB294\uB2E4)", requestedSchema: { type: "object", properties } }, { timeout: ASK_TIMEOUT_MS });
+  } catch (e) {
+    if (e instanceof McpError && e.code === ErrorCode.RequestTimeout)
+      return plain(`${list}
+${ASK_NO_ANSWER}`);
+    return plain(`${list}
+${ASK_UNSUPPORTED}`);
+  }
+  if (res.action === "decline")
+    return plain("\uC0AC\uC6A9\uC790\uAC00 \uC8FC\uC81C\uB97C \uC801\uC6A9\uD558\uC9C0 \uC54A\uAE30\uB85C \uD588\uB2E4");
+  if (res.action !== "accept")
+    return plain(`${list}
+${ASK_NO_ANSWER}`);
+  const picked = res.content ?? {};
+  const ids = [];
+  for (const [i, o] of options.entries())
+    if (picked[`t${i + 1}`] === true)
+      ids.push(o.id ?? await m.createTopic({ name: o.name, description: o.description, sessionId }));
+  const off = picked.off === true;
+  if (!ids.length && !off)
+    return plain("\uC8FC\uC81C\uB97C \uC801\uC6A9\uD558\uC9C0 \uC54A\uC558\uB2E4");
+  const st = await m.setSessionTopics(sessionId, { ...ids.length && { topicIds: ids, add: true }, ...off && { recommendOff: true } });
+  markDelivered(sessionId, st.rev);
+  const block = ids.length && st.topic ? formatTopicBlock(st.topic) : "\uC8FC\uC81C\uB97C \uC801\uC6A9\uD558\uC9C0 \uC54A\uC558\uB2E4";
+  return plain(off ? `${block}
+\uC774 \uC138\uC158\uC5D0\uC11C\uB294 \uC8FC\uC81C\uB97C \uB2E4\uC2DC \uBB3B\uC9C0 \uC54A\uB294\uB2E4` : block);
+}
 server.registerTool("nunchi_topic", {
-  description: "\uC8FC\uC81C(\uC791\uC5C5\uACF5\uAC04) \uC870\uD68C\xB7\uC124\uC815. list=\uC8FC\uC81C \uBAA9\uB85D, set=\uC774 \uC138\uC158\uC758 \uC8FC\uC81C \uC124\uC815(session_id \uD544\uC218, name \uB610\uB294 topic_id), clear=\uC138\uC158 \uC8FC\uC81C \uD574\uC81C(session_id \uD544\uC218), create=\uC8FC\uC81C \uC0DD\uC131(\uC0AC\uC6A9\uC790\uAC00 \uC694\uCCAD\uD588\uC744 \uB54C\uB9CC \uB9CC\uB4E0\uB2E4), link/unlink=\uAE30\uC5B5(memory_ids)\uC744 \uC8FC\uC81C\uC5D0 \uC18C\uC18D/\uD574\uC81C(\uC8FC\uC81C \uBBF8\uC9C0\uC815 \uC2DC session_id\uC758 \uD604\uC7AC \uC8FC\uC81C). \uC8FC\uC81C \uC0AD\uC81C\xB7\uC218\uC815\uC740 \uB300\uC2DC\uBCF4\uB4DC\uC5D0\uC11C\uB9CC \uAC00\uB2A5\uD558\uB2E4.",
+  description: "\uC8FC\uC81C \uC870\uD68C\xB7\uC801\uC6A9. list=\uC8FC\uC81C \uBAA9\uB85D(\uC0C1\uC704 \uC8FC\uC81C\xB7\uAE4A\uC774\xB7\uD3F4\uB354 \uC5B4\uAE0B\uB0A8, \uAE30\uBCF8 \uC8FC\uC81C\uB294 default: true), ask=\uAD8C\uC7A5 \uC8FC\uC81C\uB97C \uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC9C1\uC811 \uBB3B\uACE0 \uACE0\uB978 \uC8FC\uC81C\uB97C \uC801\uC6A9\uD55C\uB2E4(session_id \uD544\uC218, names: \uAE30\uC874 \uC8FC\uC81C \uC774\uB984, proposals: \uC0C8 \uC8FC\uC81C {name, description}, \uD569\uCCD0 1\u20133\uAC1C\uC774\uACE0 \uAE30\uC874 \uC8FC\uC81C\uAC00 3\uAC1C \uBBF8\uB9CC\uC774\uBA74 \uC0C8 \uC8FC\uC81C 1\uAC1C \uC774\uC0C1 \u2014 \uC751\uB2F5\uC758 \uC9C0\uC2DC\uB97C \uB530\uB978\uB2E4), set=\uC774 \uC138\uC158\uC5D0 \uC8FC\uC81C \uC801\uC6A9(session_id \uD544\uC218, name\xB7topic_id \uD558\uB098 \uB610\uB294 names \uC5EC\uB7EC \uAC1C \u2014 \uAE30\uBCF8\uC740 \uAD50\uCCB4, add: true\uBA74 \uB354\uD55C\uB2E4), clear=\uC801\uC6A9 \uD574\uC81C(session_id \uD544\uC218, name\xB7topic_id\uB97C \uC8FC\uBA74 \uADF8 \uC8FC\uC81C\uB9CC \uBE80\uB2E4), set\xB7clear\uC758 recommend=\uC774 \uC138\uC158\uC758 \uAD8C\uC7A5 \uC9C8\uBB38 \uCF1C\uAE30\xB7\uB044\uAE30(set\uC5D0 \uC8FC\uC81C \uC9C0\uC815 \uC5C6\uC774 recommend\uB9CC \uC8FC\uBA74 \uC8FC\uC81C\uB294 \uADF8\uB300\uB85C \uB454\uB2E4), create=\uC8FC\uC81C \uC0DD\uC131(\uC0AC\uC6A9\uC790\uAC00 \uC694\uCCAD\uD588\uC744 \uB54C\uB9CC \uB9CC\uB4E0\uB2E4, parent\uB85C \uC0C1\uC704 \uC8FC\uC81C \uC9C0\uC815, parent\xB7folders\uB97C \uC8FC\uBA74 session_id \uD544\uC218), link/unlink=\uAE30\uC5B5(memory_ids)\uC5D0 \uC8FC\uC81C \uD0DC\uADF8 \uBD99\uC774\uAE30\xB7\uB5BC\uAE30(\uC8FC\uC81C \uBBF8\uC9C0\uC815 \uC2DC session_id\uC758 \uB300\uD45C \uC8FC\uC81C). \uC801\uC6A9\uC740 \uC0AC\uC6A9\uC790\uAC00 \uACE0\uB974\uAC70\uB098 \uC694\uCCAD\uD55C \uC8FC\uC81C\uB9CC \uD55C\uB2E4. \uC8FC\uC81C \uC218\uC815(\uC0C1\uC704 \uBCC0\uACBD \uD3EC\uD568)\xB7\uC0AD\uC81C\uC640 \uAE30\uBCF8 \uC8FC\uC81C \uC9C0\uC815\uC740 \uB300\uC2DC\uBCF4\uB4DC\uC5D0\uC11C\uB9CC \uAC00\uB2A5\uD558\uB2E4.",
   inputSchema: {
-    action: enumType(["list", "set", "clear", "create", "link", "unlink"]),
-    session_id: stringType().optional().describe("set\xB7clear \uD544\uC218. link\xB7unlink\uC5D0\uC11C \uC8FC\uC81C \uBBF8\uC9C0\uC815 \uC2DC \uC774 \uC138\uC158\uC758 \uC8FC\uC81C\uB97C \uC4F4\uB2E4"),
-    name: stringType().max(60).optional().describe("set\xB7create\xB7link\xB7unlink\uC758 \uC8FC\uC81C \uC774\uB984"),
+    action: enumType(["list", "ask", "set", "clear", "create", "link", "unlink"]),
+    session_id: stringType().optional().describe("ask\xB7set\xB7clear \uD544\uC218, create\uC5D0 parent\xB7folders\uB97C \uC8FC\uBA74 \uD544\uC218. link\xB7unlink\uC5D0\uC11C \uC8FC\uC81C \uBBF8\uC9C0\uC815 \uC2DC \uC774 \uC138\uC158\uC758 \uB300\uD45C \uC8FC\uC81C\uB97C \uC4F4\uB2E4"),
+    name: stringType().max(60).optional().describe("set\xB7clear\xB7create\xB7link\xB7unlink\uC758 \uC8FC\uC81C \uC774\uB984"),
     topic_id: numberType().int().optional(),
+    names: arrayType(stringType().max(60)).optional().describe("set\xB7ask\uC758 \uAE30\uC874 \uC8FC\uC81C \uC774\uB984\uB4E4 (\uC5EC\uB7EC \uAC1C)"),
+    proposals: arrayType(objectType({ name: stringType().max(60), description: stringType().max(200) })).optional().describe("ask \uC2DC \uC774 \uC694\uCCAD\uC5D0 \uB9DE\uB294 \uC0C8 \uC8FC\uC81C \uC81C\uC548 (\uAE30\uC874 \uC8FC\uC81C\uC640 \uACB9\uCE58\uC9C0 \uC54A\uAC8C)"),
+    new_topics: booleanType().optional().describe("ask \uC2DC true\uBA74 \uAE30\uC874 \uC8FC\uC81C\uC640 \uBE44\uC2B7\uD55C \uC0C8 \uC8FC\uC81C \uC774\uB984\uB3C4 \uD1B5\uACFC\uC2DC\uD0A8\uB2E4"),
+    add: booleanType().optional().describe("set \uC2DC true\uBA74 \uAE30\uC874 \uC801\uC6A9 \uC8FC\uC81C\uC5D0 \uB354\uD55C\uB2E4 (\uC0DD\uB7B5\uD558\uBA74 \uAD50\uCCB4)"),
+    recommend: booleanType().optional().describe("set\xB7clear \uC2DC \uC774 \uC138\uC158\uC758 \uAD8C\uC7A5 \uC9C8\uBB38 \uCF1C\uAE30(true)\xB7\uB044\uAE30(false)"),
+    parent: stringType().max(60).optional().describe("create \uC2DC \uC0C1\uC704 \uC8FC\uC81C \uC774\uB984"),
     description: stringType().max(200).optional().describe("create \uC2DC \uC8FC\uC81C \uC124\uBA85"),
-    folders: arrayType(stringType()).optional().describe("create \uC2DC \uC791\uC5C5\uACF5\uAC04 \uD3F4\uB354\uB4E4"),
+    folders: arrayType(stringType()).optional().describe("create \uC2DC \uCC38\uC870 \uD3F4\uB354\uB4E4"),
     memory_ids: arrayType(numberType().int()).optional().describe("link\xB7unlink \uB300\uC0C1 \uAE30\uC5B5 id\uB4E4")
   }
-}, async ({ action, session_id: sessionId, name, topic_id: topicId, description, folders, memory_ids: memoryIds }) => {
+}, async ({
+  action,
+  session_id: sessionId,
+  name,
+  topic_id: topicId,
+  names,
+  proposals,
+  new_topics: newTopics,
+  add,
+  recommend,
+  parent,
+  description,
+  folders,
+  memory_ids: memoryIds
+}) => {
   try {
     const m = await mem();
-    if (action === "list")
+    if (action === "list") {
+      const all = await m.topics();
+      const nameOf = new Map(all.map((t) => [t.id, t.name]));
       return ok({
-        topics: (await m.topics()).map((t) => ({
+        topics: all.map((t) => ({
           id: t.id,
           name: t.name,
           description: t.description,
           folders: t.folders,
-          memberCount: t.memberCount
+          memberCount: t.memberCount,
+          parent: t.parent_id == null ? null : nameOf.get(t.parent_id) ?? null,
+          depth: t.depth,
+          missing: t.missing,
+          outside: t.outside,
+          ...t.is_default ? { default: true } : {}
         }))
       });
+    }
     if (action === "create") {
       if (!name)
         return fail("create\uC5D0\uB294 name\uC774 \uD544\uC694\uD558\uB2E4");
-      return ok({ id: await m.createTopic({ name, description, folders }) });
+      if ((parent || folders?.length) && !sessionId)
+        return fail("create\uC5D0 parent\xB7folders\uB97C \uC8FC\uBA74 session_id\uAC00 \uD544\uC694\uD558\uB2E4");
+      let parentId;
+      if (parent) {
+        const p = await m.topicByName(parent);
+        if (!p)
+          return fail(`\uC0C1\uC704 \uC8FC\uC81C \uC5C6\uC74C: ${parent}`);
+        parentId = p.id;
+      }
+      return ok({ id: await m.createTopic({ name, description, folders, parentId, sessionId }) });
+    }
+    if (action === "ask") {
+      if (!sessionId)
+        return fail("ask\uC5D0\uB294 session_id\uAC00 \uD544\uC694\uD558\uB2E4");
+      return await askTopics(m, sessionId, names ?? [], proposals ?? [], newTopics ?? false);
     }
     const find = async () => {
       if (topicId !== undefined)
@@ -23896,13 +24122,29 @@ server.registerTool("nunchi_topic", {
     if (action === "set" || action === "clear") {
       if (!sessionId)
         return fail(`${action}\uC5D0\uB294 session_id\uAC00 \uD544\uC694\uD558\uB2E4`);
-      const t = action === "set" ? await find() : null;
-      if (action === "set" && !t)
+      let ids = null;
+      if (names?.length) {
+        ids = [];
+        for (const n of names) {
+          const t = await m.topicByName(n);
+          if (!t)
+            return fail(`\uC8FC\uC81C \uC5C6\uC74C: ${n}`);
+          ids.push(t.id);
+        }
+      } else if (topicId !== undefined || name) {
+        const t = await find();
+        if (!t)
+          return fail(`\uC8FC\uC81C \uC5C6\uC74C: ${label}`);
+        ids = [t.id];
+      }
+      const recommendOff = recommend === undefined ? undefined : !recommend;
+      if (action === "set" && !ids && recommendOff === undefined)
         return fail(`\uC8FC\uC81C \uC5C6\uC74C: ${label}`);
-      const st = await m.setSessionTopic(sessionId, t ? t.id : null);
-      try {
-        writeDelivered(resolveDocDir(projectDir, loadConfig(projectDir)), sessionId, null, st.rev);
-      } catch {}
+      const st = action === "set" && ids?.length === 1 && !names && !add && recommendOff === undefined ? await m.setSessionTopic(sessionId, ids[0]) : action === "clear" && !ids && recommendOff === undefined ? await m.setSessionTopic(sessionId, null) : await m.setSessionTopics(sessionId, {
+        ...action === "set" ? ids && { topicIds: ids, add } : ids ? { topicIds: ids, remove: true } : { topicIds: [] },
+        recommendOff
+      });
+      markDelivered(sessionId, st.rev);
       return plain(st.topic ? formatTopicBlock(st.topic) : TOPIC_CLEARED);
     }
     if (!memoryIds?.length)

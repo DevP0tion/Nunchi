@@ -1,5 +1,5 @@
 // 세션 주제 상태 파일 — memory server가 쓰고, 훅이 소켓 없이 읽는다.
-// <docDir>/sessions/<sid>.json              현재 주제 + rev
+// <docDir>/sessions/<sid>.json              활성 주제 + 대표 주제 + rev
 // <docDir>/sessions/<sid>.delivered         메인 에이전트가 마지막으로 받은 rev
 // <docDir>/sessions/<sid>.<agentId>.delivered  서브에이전트별 rev
 // <docDir>/sessions/<sid>.injected          이 세션에 자동 주입한 항목 (훅이 쓰고 읽는다)
@@ -13,11 +13,19 @@ export interface TopicState {
   description: string;
   folders: string[];
   areas: { id: number; area: string }[];
+  // 아래는 topics 배열의 항목에만 싣는다 — topic(대표 주제)은 구버전 훅 호환으로 위 필드만
+  parentId?: number | null;
+  depth?: number;
+  applied?: boolean;
+  isDefault?: boolean;
 }
 
 export interface SessionStateFile {
   rev: number;
+  /** 대표 주제 — 구버전 훅은 이 필드만 읽는다 */
   topic: TopicState | null;
+  /** 활성 주제 (넓은 것 → 좁은 것). 구버전 서버가 쓴 파일에는 없다 */
+  topics?: TopicState[];
 }
 
 export function sessionsDir(docDir: string): string {

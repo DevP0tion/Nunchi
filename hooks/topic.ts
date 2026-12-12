@@ -1,6 +1,5 @@
 // 주제·작업공간 관련 훅 공용 렌더링 — SessionStart·SubagentStart·UserPromptSubmit·Pre/PostToolUse와
 // MCP(nunchi_topic set 결과)가 같은 문구를 쓴다. bun:sqlite·socket.io를 import하지 않는다.
-import { isAbsolute, resolve } from "node:path";
 import { formatMemoryEntries, type MemoryEntryLite } from "./config.ts";
 import type { TopicState } from "../memory/session-state.ts";
 
@@ -68,20 +67,4 @@ export function formatCoreBlock(core: MemoryEntryLite[], memberIds: number[] | n
   return blocks.join("\n\n");
 }
 
-// 비교용 정규화 — 절대 경로로 풀고 구분자를 "/"로 통일, Windows는 대소문자 무시
-function norm(projectDir: string, p: string): string {
-  const slashed = p.replace(/\\/g, "/");
-  const abs = isAbsolute(slashed) ? resolve(slashed) : resolve(projectDir, slashed);
-  const out = abs.replace(/\\/g, "/");
-  return process.platform === "win32" ? out.toLowerCase() : out;
-}
-
-/** filePath가 작업공간 폴더 중 하나 안인가. folders가 비면 항상 true */
-export function inWorkspace(projectDir: string, folders: string[], filePath: string): boolean {
-  if (!folders.length) return true;
-  const file = norm(projectDir, filePath);
-  return folders.some((f) => {
-    const folder = norm(projectDir, f);
-    return file === folder || file.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
-  });
-}
+export { inWorkspace } from "../memory/paths.ts";

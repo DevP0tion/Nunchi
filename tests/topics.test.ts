@@ -2,8 +2,12 @@
 // 주제·작업공간·세션 저장소 검증 (소켓 계층 제외) — store.test.ts와 같은 패턴.
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createMemoryStore, rebuildDerived } from "../memory/store.ts";
-import { createTopicStore, sessionLabel } from "../memory/topics.ts";
+import { TOPIC_DEPTH_MAX, createTopicStore, sessionLabel } from "../memory/topics.ts";
+import { promptTokens } from "../memory/tokens.ts";
 
 const setup = () => {
   const db = new Database(":memory:");
@@ -77,14 +81,16 @@ test("rate: 하한 1", () => {
   expect(topics.rate(t, other, 1)).toBe(null);
 });
 
-test("areas: 3+·observe 제외·코어 제외·30개 상한", () => {
+test("areas: 태그된 기억 전부(주제 신뢰도순)·observe 제외·코어 제외·30개 상한", () => {
   const { mem, topics } = setup();
   const t = topics.create({ name: "A" });
   const core = add(mem, { section: "punish", area: "코어", confidence: 3 });
-  const env = add(mem, { area: "환경영역", confidence: 3 });
+  const one = add(mem, { area: "영역1", confidence: 1 });
+  const three = add(mem, { area: "영역3", confidence: 3 });
+  const two = add(mem, { area: "영역2", confidence: 2 });
   const obs = add(mem, { section: "observe", area: "관찰영역", confidence: 3 });
-  topics.link(t, [core, env, obs]);
-  expect(topics.areas(t).map((a) => a.area)).toEqual(["환경영역"]);
+  topics.link(t, [core, one, three, two, obs]); // 초기 주제 신뢰도 = 전체 신뢰도 (1·3·2)
+  expect(topics.areas(t).map((a) => a.area)).toEqual(["영역3", "영역2", "영역1"]);
   const many = Array.from({ length: 35 }, (_, i) => add(mem, { area: `영역${i}`, confidence: 3 }));
   topics.link(t, many);
   expect(topics.areas(t)).toHaveLength(30);
@@ -189,6 +195,287 @@ test("confirmInTopic: 소속만 +1", () => {
   expect(topics.members(t)[0]?.topic_confidence).toBe(2);
   expect(topics.confirmInTopic("s", b)).toBe(false);
   expect(topics.confirmInTopic("none", a)).toBe(false);
+});
+
+test("마이그레이션: 0.14.0 DB의 sessions.topic_id가 적용 주제로 옮겨진다", () => {
+  const db = new Database(":memory:");
+  // 0.14.0 스키마를 손으로 만든다 (parent_id·is_default·session_topics·recommend_* 없음)
+  db.run(`CREATE TABLE topics (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '')`);
+  db.run(`CREATE TABLE sessions (session_id TEXT PRIMARY KEY, title TEXT, first_prompt TEXT NOT NULL DEFAULT '', cwd TEXT,
+    topic_id INTEGER, topic_rev INTEGER NOT NULL DEFAULT 0, last_seen TEXT NOT NULL)`);
+  db.run(`INSERT INTO topics (id, name) VALUES (7, 'A')`);
+  db.run(`INSERT INTO sessions (session_id, topic_id, topic_rev, last_seen) VALUES ('s1', 7, 3, '2026-12-01 00:00:00.000')`);
+  db.run(`INSERT INTO sessions (session_id, last_seen) VALUES ('s2', '2026-12-01 00:00:00.000')`);
+  for (let i = 0; i < 2; i++) {
+    createTopicStore(db);
+    expect(db.query(`SELECT session_id, topic_id, at FROM session_topics`).all())
+      .toEqual([{ session_id: "s1", topic_id: 7, at: "2026-12-01 00:00:00.000" }]);
+    expect(db.query(`SELECT count(*) AS n FROM sessions WHERE topic_id IS NOT NULL`).get()).toEqual({ n: 0 });
+    expect(db.query(`SELECT topic_rev, recommend_off, recommended FROM sessions WHERE session_id = 's1'`).get())
+      .toEqual({ topic_rev: 3, recommend_off: 0, recommended: 0 });
+    expect(db.query(`SELECT parent_id, is_default FROM topics WHERE id = 7`).get()).toEqual({ parent_id: null, is_default: 0 });
+  }
+  expect(createTopicStore(db).session("s1")?.topic_id).toBe(7); // 대표 주제 계산값
+});
+
+test("활성 주제: 상속·정렬·대표 주제", () => {
+  const { topics } = setup();
+  const a = topics.create({ name: "A" });
+  const b = topics.create({ name: "B", parentId: a });
+  const c = topics.create({ name: "C" });
+  topics.applyTopics("s", [b, c], "replace");
+  expect(topics.activeTopics("s")).toEqual([
+    { id: a, applied: false, depth: 1, isDefault: false },
+    { id: c, applied: true, depth: 1, isDefault: false },
+    { id: b, applied: true, depth: 2, isDefault: false },
+  ]);
+  expect(topics.primaryTopic("s")).toBe(b);
+  expect(topics.session("s")?.topic_id).toBe(b);
+  expect(topics.sessions()[0]?.topic_id).toBe(b);
+  // 깊이가 같으면 가장 최근에 적용된 것
+  const d = topics.create({ name: "D" });
+  topics.applyTopics("s2", [d], "replace");
+  topics.applyTopics("s2", [c], "add");
+  expect(topics.primaryTopic("s2")).toBe(c);
+});
+
+test("적용: replace·add·remove", () => {
+  const { topics } = setup();
+  const [a, b, c] = ["A", "B", "C"].map((name) => topics.create({ name }));
+  const applied = () => topics.activeTopics("s").filter((t) => t.applied).map((t) => t.id);
+  topics.applyTopics("s", [a, b], "replace");
+  expect(applied()).toEqual([a, b]);
+  topics.applyTopics("s", [c], "add");
+  expect(applied()).toEqual([a, b, c]);
+  topics.applyTopics("s", [a], "remove");
+  expect(applied()).toEqual([b, c]);
+  topics.applyTopics("s", [c], "replace");
+  expect(applied()).toEqual([c]);
+  expect(() => topics.applyTopics("s", [999], "add")).toThrow("주제 #999 없음");
+  expect(applied()).toEqual([c]);
+  topics.setSessionTopic("s", null);
+  expect(applied()).toEqual([]);
+  expect(topics.session("s")?.topic_id).toBe(null);
+});
+
+test("confirmInTopic: 태그가 붙은 활성 주제 전부 +1", () => {
+  const { mem, topics } = setup();
+  const m = add(mem);
+  const a = topics.create({ name: "A" });
+  const b = topics.create({ name: "B", parentId: a });
+  const other = topics.create({ name: "O" });
+  topics.link(a, [m]);
+  topics.link(b, [m]);
+  topics.link(other, [m]);
+  topics.applyTopics("s", [b], "replace");
+  expect(topics.confirmInTopic("s", m)).toBe(true);
+  const conf = (t: number) => topics.members(t)[0]?.topic_confidence;
+  expect([conf(a), conf(b), conf(other)]).toEqual([2, 2, 1]);
+});
+
+test("세션 종료·만료가 session_topics를 지운다", () => {
+  const { db, topics } = setup();
+  const t = topics.create({ name: "A" });
+  topics.setSessionTopic("end", t);
+  topics.setSessionTopic("old", t);
+  topics.endSession("end");
+  db.run(`UPDATE sessions SET last_seen = strftime('%Y-%m-%d %H:%M:%f','now','-25 hours') WHERE session_id = 'old'`);
+  expect(topics.expireSessions()).toEqual(["old"]);
+  expect(db.query(`SELECT count(*) AS n FROM session_topics`).get()).toEqual({ n: 0 });
+});
+
+test("기본 주제: 적용 없이 활성", () => {
+  const { db, mem, topics } = setup();
+  const m = add(mem);
+  const p = topics.create({ name: "P" });
+  const d = topics.create({ name: "D", parentId: p, isDefault: true });
+  topics.link(d, [m]);
+  topics.registerSession({ sessionId: "s" });
+  const defaultOnly = () => {
+    expect(topics.activeTopics("s")).toEqual([
+      { id: p, applied: false, depth: 1, isDefault: false },
+      { id: d, applied: false, depth: 2, isDefault: true },
+    ]);
+    expect(topics.primaryTopic("s")).toBe(null);
+    expect(topics.session("s")?.topic_id).toBe(null);
+    expect(db.query(`SELECT count(*) AS n FROM session_topics`).get()).toEqual({ n: 0 });
+  };
+  defaultOnly();
+  expect(topics.activeMemberIds("s")).toEqual([m]);
+  topics.applyTopics("s", [], "replace");
+  defaultOnly();
+  topics.applyTopics("s", [d], "add");
+  expect(topics.activeTopics("s")[1]).toEqual({ id: d, applied: true, depth: 2, isDefault: true });
+  expect(topics.primaryTopic("s")).toBe(d);
+});
+
+test("권장 표시: markRecommended는 처음만 true, setRecommendOff 켜고 끄기", () => {
+  const { topics } = setup();
+  topics.registerSession({ sessionId: "s" });
+  expect(topics.markRecommended("s")).toBe(true);
+  expect(topics.markRecommended("s")).toBe(false);
+  topics.setRecommendOff("s", true);
+  expect(topics.session("s")).toMatchObject({ recommended: 1, recommend_off: 1 });
+  topics.setRecommendOff("s", false);
+  expect(topics.session("s")?.recommend_off).toBe(0);
+});
+
+test("계층: 순환 거부", () => {
+  const { topics } = setup();
+  const a = topics.create({ name: "A" });
+  const b = topics.create({ name: "B", parentId: a });
+  const c = topics.create({ name: "C", parentId: b });
+  for (const p of [a, b, c]) expect(() => topics.update(a, { parentId: p })).toThrow("순환");
+  expect(() => topics.create({ name: "D", parentId: 999 })).toThrow("상위 주제 #999 없음");
+  expect(topics.get(a)?.parent_id).toBe(null); // 거부된 변경은 반영되지 않는다
+  expect(topics.chain(c)).toEqual([a, b, c]);
+  expect(topics.children(a).map((t) => t.id)).toEqual([b]);
+});
+
+test("계층: 깊이 6단계 거부", () => {
+  const { topics } = setup();
+  let p = topics.create({ name: "L1" });
+  for (let i = 2; i <= TOPIC_DEPTH_MAX; i++) p = topics.create({ name: `L${i}`, parentId: p });
+  expect(() => topics.create({ name: "L6", parentId: p })).toThrow(`${TOPIC_DEPTH_MAX}단계`);
+  // 하위 사슬 포함 이동: X › Y(2단계)를 4단계 주제 밑으로 옮기면 Y가 6단계가 된다
+  const x = topics.create({ name: "X" });
+  topics.create({ name: "Y", parentId: x });
+  const l4 = topics.chain(p)[3]!;
+  expect(() => topics.update(x, { parentId: l4 })).toThrow(`${TOPIC_DEPTH_MAX}단계`);
+  expect(topics.update(x, { parentId: topics.chain(p)[2]! })).toBe(true); // 3단계 밑이면 Y가 5단계
+  expect(topics.update(x, { parentId: null })).toBe(true);
+  expect(topics.get(x)?.parent_id).toBe(null);
+});
+
+test("계층: 상위 삭제 시 하위 재연결·기억 보존", () => {
+  const { mem, topics } = setup();
+  const m = add(mem);
+  const a = topics.create({ name: "A" });
+  const b = topics.create({ name: "B", parentId: a });
+  const c = topics.create({ name: "C", parentId: b });
+  topics.link(b, [m]);
+  topics.link(c, [m]);
+  topics.remove(b);
+  expect(topics.get(c)?.parent_id).toBe(a);
+  expect(topics.memberIds(b)).toEqual([]);
+  expect(topics.memberIds(c)).toEqual([m]);
+  expect(mem.get(m)).not.toBe(null);
+  topics.remove(a); // 상위가 없던 주제를 지우면 하위는 최상위가 된다
+  expect(topics.get(c)?.parent_id).toBe(null);
+});
+
+test("계층: list 순서와 depth", () => {
+  const { topics } = setup();
+  const z = topics.create({ name: "Z" });
+  const a = topics.create({ name: "A" });
+  topics.create({ name: "Zb", parentId: z });
+  topics.create({ name: "Za", parentId: z });
+  topics.create({ name: "Aa", parentId: a });
+  expect(topics.list().map((t) => [t.name, t.depth, t.parent_id])).toEqual([
+    ["A", 1, null], ["Aa", 2, a], ["Z", 1, null], ["Za", 2, z], ["Zb", 2, z],
+  ]);
+});
+
+test("기본 주제: 하나만 유지·삭제하면 없음", () => {
+  const { topics } = setup();
+  const a = topics.create({ name: "A", isDefault: true });
+  expect(topics.defaultTopic()).toBe(a);
+  const b = topics.create({ name: "B" });
+  topics.update(b, { isDefault: true });
+  expect(topics.defaultTopic()).toBe(b);
+  expect(topics.get(a)?.is_default).toBe(0);
+  topics.update(b, { description: "설명" }); // isDefault 생략은 유지
+  expect(topics.get(b)?.is_default).toBe(1);
+  topics.remove(b);
+  expect(topics.defaultTopic()).toBe(null);
+  topics.update(a, { isDefault: true });
+  topics.update(a, { isDefault: false });
+  expect(topics.defaultTopic()).toBe(null);
+});
+
+test("폴더 어긋남 계산: missing·outside", () => {
+  const dir = mkdtempSync(join(tmpdir(), "nunchi-folders-"));
+  try {
+    for (const f of ["a/b", "c"]) mkdirSync(join(dir, f), { recursive: true });
+    const topics = createTopicStore(new Database(":memory:"), dir);
+    const g = topics.create({ name: "G", folders: ["a"] });
+    const p = topics.create({ name: "P", parentId: g }); // 폴더 없는 중간 주제는 건너뛰고 조부모와 비교한다
+    expect(topics.folderIssues({ parentId: p, folders: ["a/b", "c", "zzz"] }))
+      .toEqual({ missing: ["zzz"], outside: ["c", "zzz"], against: "G" });
+    expect(topics.folderIssues({ parentId: g, folders: [`${dir}/a/b/`] }))
+      .toEqual({ missing: [], outside: [], against: "G" }); // 절대 경로·끝 슬래시
+    expect(topics.folderIssues({ parentId: null, folders: ["c", "zzz"] }))
+      .toEqual({ missing: ["zzz"], outside: [], against: null });
+    const q = topics.create({ name: "Q" }); // 폴더 있는 상위가 없으면 outside는 비어 있다
+    expect(topics.folderIssues({ parentId: q, folders: ["c"] })).toEqual({ missing: [], outside: [], against: null });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+type Topics = ReturnType<typeof createTopicStore>;
+const rec = (topics: Topics, prompt: string, o: Partial<Parameters<Topics["recommend"]>[0]> = {}) =>
+  topics.recommend({ tokens: promptTokens(prompt), cwd: null, hitIds: [], ...o }).map((c) => [c.name, c.score, c.reasons]);
+
+test("권장: 신호별 점수와 임계값", () => {
+  const dir = mkdtempSync(join(tmpdir(), "nunchi-rec-"));
+  try {
+    mkdirSync(join(dir, "web"));
+    const db = new Database(":memory:");
+    const mem = createMemoryStore(db);
+    const topics = createTopicStore(db, dir);
+    topics.create({ name: "대시보드" }); // 이름 3
+    topics.create({ name: "화면 구성", description: "대시보드 레이아웃" }); // 이름 3 + 설명 1
+    topics.create({ name: "기타", description: "대시보드 화면" }); // 설명 1뿐 — 2 미만이라 버린다
+    const rel = topics.create({ name: "릴리스" });
+    topics.create({ name: "웹", folders: ["web"] });
+    const [m1, m2] = [add(mem), add(mem)];
+    topics.link(rel, [m1, m2]);
+    expect(rec(topics, "대시보드 화면 고쳐줘")).toEqual([
+      ["화면 구성", 4, ["이름 일치", "설명 일치"]],
+      ["대시보드", 3, ["이름 일치"]],
+    ]);
+    expect(rec(topics, "zzzz", { hitIds: [m1, m2], cwd: join(dir, "web", "a.ts") })).toEqual([
+      ["릴리스", 4, ["관련 기억 2건"]],
+      ["웹", 2, ["참조 폴더"]],
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("권장: 상위·하위 중 하위만", () => {
+  const { topics } = setup();
+  const a = topics.create({ name: "대시보드" });
+  topics.create({ name: "대시보드 차트", parentId: a });
+  expect(rec(topics, "대시보드 차트 색")).toEqual([["대시보드 차트", 3, ["이름 일치"]]]);
+});
+
+test("권장: 최대 3개", () => {
+  const { topics } = setup();
+  for (const name of ["알파 테스트", "알파 배포", "알파 빌드", "알파 문서"]) topics.create({ name });
+  expect(rec(topics, "알파 작업").map(([n]) => n)).toEqual(["알파 문서", "알파 배포", "알파 빌드"]); // 같은 점수는 이름순
+});
+
+test("권장: exclude의 주제는 빠진다", () => {
+  const { topics } = setup();
+  const a = topics.create({ name: "대시보드" });
+  topics.create({ name: "대시보드 차트" });
+  expect(rec(topics, "대시보드", { exclude: [a] }).map(([n]) => n)).toEqual(["대시보드 차트"]);
+});
+
+test("비슷한 이름", () => {
+  const { topics } = setup();
+  for (const name of ["대시보드 디자인", "릴리스 절차", "UI", "기타"]) topics.create({ name });
+  expect(topics.similarNames("대시보드")).toEqual(["대시보드 디자인"]); // 포함 관계
+  expect(topics.similarNames("배포 절차를")).toEqual(["릴리스 절차"]); // 어절 일치(조사를 뗀다)
+  expect(topics.similarNames("릴리스절차")).toEqual(["릴리스 절차"]); // 공백 무시
+  expect(topics.similarNames("ui")).toEqual(["UI"]); // 대소문자 무시
+  expect(topics.similarNames("무관")).toEqual([]);
+  for (let i = 1; i <= 6; i++) topics.create({ name: `묶음${i}` });
+  expect(topics.similarNames("묶음")).toHaveLength(5);
+  expect(topics.similarNames("묶음", 2)).toEqual(["묶음1", "묶음2"]);
 });
 
 test("store.search onlyIds/excludeIds, list ids", () => {

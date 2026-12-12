@@ -103,6 +103,49 @@ test(
 );
 
 test(
+  "구버전 서버: 새 필드 호출은 보내지 않고 실패한다",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nunchi-oldtag-"));
+    const port = await assignFreePort(dir);
+    // 0.14.0처럼 mem:info에 topicTags가 없는 가짜 서버 — 받은 이벤트를 기록하고 무엇이든 ok로 답한다
+    const seen: string[] = [];
+    const old = new Server(port);
+    old.on("connection", (sock) =>
+      sock.onAny((ev: string, ...args: unknown[]) => {
+        seen.push(ev);
+        const ack = args[args.length - 1] as (r: object) => void;
+        ack(ev === "mem:info" ? { ok: true, projectDir: dir } : { ok: true, id: 1, similar: [], rev: 1, topic: null });
+      })
+    );
+    const OLD = "memory server가 구버전이다 — 서버를 종료한 뒤 다시 시작한다";
+    try {
+      const mem = await connectMemory(dir); // 접속 때의 프로젝트 확인은 통과한다
+      await expect(mem.setSessionTopics("s1", { topicIds: [1], add: true })).rejects.toThrow(OLD);
+      await expect(mem.record({ section: "env", area: "[a]", rule: "r", evidence: "e", topics: ["A"] })).rejects.toThrow(OLD);
+      await expect(mem.createTopic({ name: "B", parentId: 1 })).rejects.toThrow(OLD);
+      expect(seen.filter((e) => e === "mem:info").length).toBe(2); // 접속 확인 1번 + 새 필드 첫 호출 때 1번 (기억한다)
+      expect(seen).not.toContain("ws:session:set");
+      expect(seen).not.toContain("mem:add");
+      expect(seen).not.toContain("ws:topic:create");
+      // 새 필드를 쓰지 않는 호출은 그대로 보낸다
+      await mem.setSessionTopic("s1", 1);
+      expect((await mem.record({ section: "env", area: "[a]", rule: "r", evidence: "e" })).id).toBe(1);
+      await mem.createTopic({ name: "C" });
+      expect(seen).toEqual(expect.arrayContaining(["ws:session:set", "mem:add", "ws:topic:create"]));
+      mem.close();
+      // force 연결은 접속 확인을 건너뛰어도 같은 판정을 거친다
+      const forced = await connectMemory(dir, { force: true });
+      await expect(forced.setSessionTopics("s1", { recommendOff: true })).rejects.toThrow(OLD);
+      forced.close();
+    } finally {
+      old.close();
+      await cleanup(dir);
+    }
+  },
+  20000
+);
+
+test(
   "핸드셰이크: 소유를 알 수 없는 구버전 서버는 자동 재할당하지 않는다 (같은 db 이중 소유 방지)",
   async () => {
     const dir = mkdtempSync(join(tmpdir(), "nunchi-old-"));

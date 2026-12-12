@@ -2,7 +2,7 @@
 // ws:* 소켓 API + 세션 상태 파일 동기화 + mem:* 주제 확장. 실제 서버를 스폰하는 통합 테스트.
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { io as ioc, type Socket } from "socket.io-client";
@@ -35,7 +35,8 @@ const env = (rule: string, confidence = 1) =>
   ({ section: "env", area: "[환경: 테스트]", rule, evidence: "근거", confidence }) as const;
 
 test("주제 생성·소속·세션 설정 → 상태 파일 rev 1, areas 포함", async () => {
-  await withServer(async ({ mem, docDir }) => {
+  await withServer(async ({ A, mem, docDir }) => {
+    mkdirSync(join(A, "src")); // 디스크에 없는 폴더는 첫 저장이 거부된다
     const m = await mem.add(env("캐시 키 확인", 3));
     const t = await mem.createTopic({ name: "배포", folders: ["src"] });
     expect(await mem.linkTopic(t, [m])).toBe(1);
@@ -56,7 +57,8 @@ test("주제 생성·소속·세션 설정 → 상태 파일 rev 1, areas 포함
 }, 30000);
 
 test("내용이 그대로면 rev 유지, 바뀌면 증가", async () => {
-  await withServer(async ({ mem, raw, docDir }) => {
+  await withServer(async ({ A, mem, raw, docDir }) => {
+    mkdirSync(join(A, "x/y"), { recursive: true }); // 디스크에 없는 폴더는 첫 저장이 거부된다
     const t = await mem.createTopic({ name: "A" });
     await setTopic(mem, "s1", t);
     expect((await setTopic(mem, "s1", t)).rev).toBe(1);
@@ -64,6 +66,202 @@ test("내용이 그대로면 rev 유지, 바뀌면 증가", async () => {
     expect((await raw.call("ws:topic:update", { id: t, folders: ["x/y"] })).updated).toBe(true);
     expect(readSessionState(docDir, "s1")).toMatchObject({ rev: 2, topic: { folders: ["x/y"] } });
     expect((await mem.sessionState("s1")).rev).toBe(2);
+  });
+}, 30000);
+
+test("rev 불변: 같은 활성 집합", async () => {
+  await withServer(async ({ mem, raw, docDir }) => {
+    const a = await mem.createTopic({ name: "A" });
+    const b = await mem.createTopic({ name: "B" });
+    const other = await mem.createTopic({ name: "무관" });
+    await mem.registerSession({ sessionId: "s1" });
+    const set = (topicIds: number[]) => raw.call("ws:session:set", { sessionId: "s1", topicIds });
+    expect(await set([a, b])).toMatchObject({ rev: 1, topic: { id: b } }); // 깊이가 같으면 늦게 적용한 것이 대표
+    // 적용 순서만 바꿨다 — 활성 집합이 같으니 rev는 그대로, 대표 주제만 파일에 고친다
+    expect(await set([b, a])).toMatchObject({ rev: 1, topic: { id: a } });
+    expect(readSessionState(docDir, "s1")).toMatchObject({ rev: 1, topic: { id: a } });
+    await raw.call("ws:topic:update", { id: other, description: "고침" }); // 활성이 아닌 주제
+    expect(readSessionState(docDir, "s1")?.rev).toBe(1);
+    expect((await raw.call("ws:session", { sessionId: "s1" })).rev).toBe(1);
+  });
+}, 30000);
+
+test("상태 파일: topics 배열과 대표 topic", async () => {
+  await withServer(async ({ mem, raw, docDir }) => {
+    const m = await mem.add(env("규칙"));
+    const p = (await raw.call("ws:topic:create", { name: "상위" })).id;
+    const c = (await raw.call("ws:topic:create", { name: "하위", parentId: p })).id;
+    await mem.linkTopic(c, [m]);
+    await setTopic(mem, "s1", c);
+    const file = readSessionState(docDir, "s1")!;
+    const base = { description: "", folders: [] };
+    const areas = [{ id: m, area: "[환경: 테스트]" }];
+    expect(file.topics).toEqual([
+      { id: p, name: "상위", ...base, areas: [], parentId: null, depth: 1, applied: false, isDefault: false },
+      { id: c, name: "하위", ...base, areas, parentId: p, depth: 2, applied: true, isDefault: false },
+    ]);
+    expect(file.topic).toEqual({ id: c, name: "하위", ...base, areas }); // 대표 주제는 기존 필드만 (구버전 훅 호환)
+    expect(await raw.call("ws:session", { sessionId: "s1" }))
+      .toMatchObject({ rev: file.rev, topic: file.topic, topics: file.topics, memberIds: [m], recommendOff: false });
+    // 상위를 떼면(null = 최상위) 활성 집합이 바뀌어 rev가 오른다
+    expect((await raw.call("ws:topic:update", { id: c, parentId: null })).updated).toBe(true);
+    expect(readSessionState(docDir, "s1"))
+      .toMatchObject({ rev: file.rev + 1, topics: [{ id: c, parentId: null, depth: 1, applied: true }] });
+  });
+}, 30000);
+
+test("기본 주제: 지정하면 주제 없는 세션의 상태 파일에 topics가 생기고 rev가 한 번 오른다", async () => {
+  await withServer(async ({ mem, raw, docDir }) => {
+    const d = await mem.createTopic({ name: "기본" });
+    await mem.registerSession({ sessionId: "s1" });
+    expect(readSessionState(docDir, "s1")).toBe(null); // 활성 주제가 없으면 파일도 없다
+    await raw.call("ws:topic:update", { id: d, isDefault: true });
+    expect(readSessionState(docDir, "s1"))
+      .toEqual({ rev: 1, topic: null, topics: [expect.objectContaining({ id: d, applied: false, isDefault: true })] });
+    await raw.call("ws:topic:update", { id: d, isDefault: true }); // 같은 지정을 다시 저장
+    expect(readSessionState(docDir, "s1")?.rev).toBe(1);
+    await raw.call("ws:topic:update", { id: d, isDefault: false });
+    expect(readSessionState(docDir, "s1")).toEqual({ rev: 2, topic: null, topics: [] });
+    expect((await raw.call("ws:board")).topics[0]).toMatchObject({ id: d, is_default: 0 });
+  });
+}, 30000);
+
+test("폴더 어긋남: 첫 시도 거부 → 재시도 저장 → 그 주제는 이후 바로 저장", async () => {
+  await withServer(async ({ raw }) => {
+    const p = { name: "A", folders: ["없는폴더"], sessionId: "s1" };
+    const first = await raw.call("ws:topic:create", p);
+    expect(first.ok).toBe(false);
+    expect(first.error).toContain("폴더 어긋남 — 디스크에 없는 폴더: 없는폴더");
+    expect(first.error).toContain("다시 저장하면 그대로 저장한다");
+    expect((await raw.call("ws:board")).topics).toEqual([]);
+    const { id } = await raw.call("ws:topic:create", p); // 같은 주제를 다시 저장 = 무시
+    expect(id).toBeNumber();
+    // 이름 키의 상태가 id 키로 옮겨졌다 — 그 주제의 이후 어긋남은 묻지 않는다
+    expect((await raw.call("ws:topic:update", { id, folders: ["또없음"], sessionId: "s1" })).updated).toBe(true);
+    expect((await raw.call("ws:board")).topics[0]).toMatchObject({ folders: ["또없음"], missing: ["또없음"] });
+  });
+}, 30000);
+
+test("폴더 어긋남: 다른 주제는 다시 경고", async () => {
+  await withServer(async ({ A, raw }) => {
+    mkdirSync(join(A, "src"));
+    mkdirSync(join(A, "docs"));
+    const up = (await raw.call("ws:topic:create", { name: "상위", folders: ["src"], sessionId: "s1" })).id;
+    await raw.call("ws:topic:create", { name: "A", folders: ["없는폴더"], sessionId: "s1" });
+    expect((await raw.call("ws:topic:create", { name: "A", folders: ["없는폴더"], sessionId: "s1" })).ok).toBe(true);
+    const child = { name: "하위", parentId: up, folders: ["docs"], sessionId: "s1" };
+    const r = await raw.call("ws:topic:create", child); // A를 무시했어도 다른 주제의 첫 어긋남은 경고
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain(`상위 주제 "상위"의 폴더 밖: docs`);
+    expect((await raw.call("ws:topic:create", child)).ok).toBe(true);
+    // 상태는 (세션, 주제)별 — 다른 세션은 같은 주제라도 다시 경고
+    const b = (await raw.call("ws:board")).topics.find((t: any) => t.name === "A").id;
+    expect((await raw.call("ws:topic:update", { id: b, folders: ["없음2"], sessionId: "s2" })).ok).toBe(false);
+  });
+}, 30000);
+
+test("폴더 어긋남: 고쳐서 저장하면 다음 어긋남에 다시 경고", async () => {
+  await withServer(async ({ A, raw }) => {
+    mkdirSync(join(A, "src"));
+    const { id } = await raw.call("ws:topic:create", { name: "A", sessionId: "s1" });
+    const save = (folders: string[]) => raw.call("ws:topic:update", { id, folders, sessionId: "s1" });
+    expect((await save(["없는폴더"])).ok).toBe(false);
+    expect((await save(["src"])).updated).toBe(true); // 고쳐서 저장 → 상태를 지운다
+    expect((await save(["없는폴더"])).ok).toBe(false);
+    expect((await save(["없는폴더"])).updated).toBe(true);
+    // 이름·설명만 고치는 저장은 폴더를 다시 보지 않는다
+    expect((await raw.call("ws:topic:update", { id, description: "설명", sessionId: "s3" })).updated).toBe(true);
+  });
+}, 30000);
+
+test("폴더 어긋남: sessionId 없는 요청은 소켓 연결 단위", async () => {
+  await withServer(async ({ A, raw }) => {
+    expect((await raw.call("ws:topic:create", { name: "A", folders: ["없는폴더"] })).ok).toBe(false);
+    const { id } = await raw.call("ws:topic:create", { name: "A", folders: ["없는폴더"] });
+    expect((await raw.call("ws:topic:update", { id, folders: ["없음2"] })).updated).toBe(true);
+    // 페이지를 새로 연 대시보드 = 새 연결 — 처음부터 다시 경고
+    const raw2 = ioc(`http://127.0.0.1:${resolveMemoryPort(A)}`, { reconnection: false });
+    try {
+      await new Promise<void>((res) => raw2.once("connect", () => res()));
+      expect((await raw2.timeout(5000).emitWithAck("ws:topic:update", { id, folders: ["없음3"] })).ok).toBe(false);
+    } finally {
+      raw2.close();
+    }
+  });
+}, 30000);
+
+test("세션 적용: 교체·add·remove·recommendOff", async () => {
+  await withServer(async ({ mem, raw }) => {
+    const [a, b, c] = [await mem.createTopic({ name: "A" }), await mem.createTopic({ name: "B" }), await mem.createTopic({ name: "C" })];
+    await mem.registerSession({ sessionId: "s1" });
+    const set = (p: object) => raw.call("ws:session:set", { sessionId: "s1", ...p });
+    const applied = (r: any) => r.topics.filter((t: any) => t.applied).map((t: any) => t.id);
+    const r1 = await set({ topicIds: [a, b] });
+    expect(Object.keys(r1).sort()).toEqual(["ok", "recommendOff", "rev", "topic", "topics"]);
+    expect(applied(r1)).toEqual([a, b]);
+    expect(applied(await set({ topicIds: [c], add: true }))).toEqual([a, b, c]);
+    expect(applied(await set({ topicIds: [a], remove: true }))).toEqual([b, c]);
+    const off = await set({ recommendOff: true }); // 권장만 끈다 — 주제는 그대로
+    expect(off.recommendOff).toBe(true);
+    expect(applied(off)).toEqual([b, c]);
+    expect((await raw.call("ws:board")).sessions[0].recommend_off).toBe(1);
+    expect(applied(await set({ topicId: a }))).toEqual([a]); // 기존 topicId 교체
+    expect(applied(await set({ topicId: b, add: true }))).toEqual([a, b]);
+    expect((await set({ topicId: null })).topics).toEqual([]);
+    expect((await set({ recommendOff: false })).recommendOff).toBe(false);
+    expect((await set({ topicIds: [999] })).error).toContain("주제 #999 없음");
+  });
+}, 30000);
+
+test("보드: parent_id·depth·missing·outside와 세션의 topics", async () => {
+  await withServer(async ({ A, mem, raw }) => {
+    mkdirSync(join(A, "src/a"), { recursive: true });
+    mkdirSync(join(A, "docs"));
+    const up = (await raw.call("ws:topic:create", { name: "상위", folders: ["src"] })).id;
+    const child = (await raw.call("ws:topic:create", { name: "하위", parentId: up, folders: ["src/a"] })).id;
+    // 상위의 폴더를 바꿔 하위가 밖이 돼도 상위의 저장은 막지 않는다 — 하위의 어긋남은 outside로 보인다
+    expect((await raw.call("ws:topic:update", { id: up, folders: ["docs"] })).updated).toBe(true);
+    await mem.registerSession({ sessionId: "s1" });
+    await raw.call("ws:session:set", { sessionId: "s1", topicIds: [child] });
+    const board = await raw.call("ws:board");
+    expect(board.topics).toEqual([
+      expect.objectContaining({ id: up, parent_id: null, depth: 1, is_default: 0, missing: [], outside: [] }),
+      expect.objectContaining({ id: child, parent_id: up, depth: 2, missing: [], outside: ["src/a"] }),
+    ]);
+    expect(board.sessions[0]).toMatchObject({
+      session_id: "s1", topic_id: child, recommend_off: 0,
+      topics: [{ id: up, applied: false }, { id: child, applied: true }],
+    });
+    const parent = await raw.call("ws:topic", { id: up });
+    expect(parent.topic).toMatchObject({ id: up, is_default: 0, missing: [], outside: [] });
+    expect(parent.parent).toBe(null);
+    expect(parent.children.map((t: any) => t.id)).toEqual([child]);
+    expect(parent.sessions.map((s: any) => s.session_id)).toEqual(["s1"]); // 적용 주제의 상위
+    const sub = await raw.call("ws:topic", { id: child });
+    expect(sub.parent).toMatchObject({ id: up, name: "상위" });
+    expect(sub.topic.outside).toEqual(["src/a"]);
+    expect((await raw.call("ws:topic", { id: 999 })).topic).toBe(null);
+  });
+}, 30000);
+
+test("기본 주제: 소켓으로 지정·교체, 보드의 is_default, topicId: null로 해제해도 활성", async () => {
+  await withServer(async ({ mem, raw }) => {
+    const a = (await raw.call("ws:topic:create", { name: "A", isDefault: true })).id;
+    const b = (await raw.call("ws:topic:create", { name: "B" })).id;
+    const flags = async () => (await raw.call("ws:board")).topics.map((t: any) => [t.id, t.is_default]);
+    expect(await flags()).toEqual([[a, 1], [b, 0]]);
+    await raw.call("ws:topic:update", { id: b, isDefault: true }); // 교체 — 앞의 것이 풀린다
+    expect(await flags()).toEqual([[a, 0], [b, 1]]);
+    await raw.call("ws:topic:update", { id: b, name: "B2" }); // isDefault 생략 = 유지
+    expect(await flags()).toEqual([[a, 0], [b, 1]]);
+    await mem.registerSession({ sessionId: "s1" });
+    await raw.call("ws:session:set", { sessionId: "s1", topicId: a });
+    const cleared = await raw.call("ws:session:set", { sessionId: "s1", topicId: null });
+    expect(cleared.topic).toBe(null);
+    expect(cleared.topics).toEqual([expect.objectContaining({ id: b, applied: false, isDefault: true })]);
+    // 기본 주제라는 이유만으로 활성인 세션은 그 주제의 세션 목록에 넣지 않는다
+    expect((await raw.call("ws:topic", { id: b })).sessions).toEqual([]);
+    expect((await raw.call("ws:board")).sessions[0].topics).toEqual([{ id: b, applied: false }]);
   });
 }, 30000);
 
@@ -116,11 +314,18 @@ test("mem:search topicId: 소속 먼저 채우고 일반으로 보충, topic 표
   });
 }, 30000);
 
-test("mem:add sessionId → 자동 소속 / confirm sessionId → 전체·주제 신뢰도 +1", async () => {
+test("mem:add sessionId → 태그 없이 기록(응답 active에 세션 주제 이름) / topics로 태그 / confirm sessionId → 전체·주제 신뢰도 +1", async () => {
   await withServer(async ({ mem, raw }) => {
     const t = await mem.createTopic({ name: "A" });
     await setTopic(mem, "s1", t);
-    const m = await mem.add({ ...env("자동 소속"), sessionId: "s1" });
+    const plain = await raw.call("mem:add", { ...env("태그 없이"), sessionId: "s1" });
+    expect(plain.active).toEqual(["A"]);
+    expect(plain.tagged).toBeUndefined();
+    expect((await raw.call("ws:topic", { id: t })).members).toEqual([]); // 자동 소속은 없다
+    const rec = await raw.call("mem:add", { ...env("자동 소속"), sessionId: "s1", topics: ["A"] });
+    expect(Object.keys(rec)).toEqual(["ok", "id", "similar", "tagged"]); // 새 필드는 id·similar 뒤
+    expect(rec.tagged).toEqual(["A"]);
+    const m = rec.id as number;
     const members = (await raw.call("ws:topic", { id: t })).members;
     expect(members.map((x: any) => x.id)).toEqual([m]);
     expect(members[0].topic_confidence).toBe(1);
@@ -131,6 +336,141 @@ test("mem:add sessionId → 자동 소속 / confirm sessionId → 전체·주제
     await mem.update(m, { confirm: true });
     expect((await mem.list({ ids: [m] }))[0]!.confidence).toBe(3);
     expect((await raw.call("ws:topic", { id: t })).members[0].topic_confidence).toBe(2);
+  });
+}, 30000);
+
+test("기록: 없는 주제 이름은 거부하고 기억을 저장하지 않는다", async () => {
+  await withServer(async ({ mem, raw }) => {
+    await mem.createTopic({ name: "배포 절차" });
+    await mem.createTopic({ name: "릴리스" });
+    const before = (await mem.list()).length;
+    const r = await raw.call("mem:add", { ...env("규칙"), topics: ["배포", "릴리스"] });
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain("없는 주제: 배포 (비슷한 주제: 배포 절차 · 전체 2개)");
+    expect(r.error).toContain("new_topics: true로 다시 보내면 만든다");
+    expect(r.error).not.toContain("없는 주제: 릴리스");
+    expect((await mem.list()).length).toBe(before);
+    // 빈 이름·60자 초과도 기록 전에 거부한다
+    expect((await raw.call("mem:add", { ...env("규칙"), topics: [" "], newTopics: true })).ok).toBe(false);
+    expect((await raw.call("mem:add", { ...env("규칙"), topics: ["가".repeat(61)], newTopics: true })).ok).toBe(false);
+    expect((await mem.list()).length).toBe(before);
+    expect((await mem.topics()).length).toBe(2);
+  });
+}, 30000);
+
+test("기록: newTopics로 주제 생성", async () => {
+  await withServer(async ({ mem, raw }) => {
+    const a = await mem.createTopic({ name: "A" });
+    const r = await raw.call("mem:add", { ...env("규칙"), topics: ["새 주제", "A"], newTopics: true });
+    expect(r.tagged).toEqual(["새 주제", "A"]);
+    const made = (await mem.topics()).find((t) => t.name === "새 주제")!;
+    expect(made).toMatchObject({ description: "", folders: [], parent_id: null });
+    for (const id of [made.id, a]) expect((await raw.call("ws:topic", { id })).members.map((m: any) => m.id)).toEqual([r.id]);
+  });
+}, 30000);
+
+test("검색: 활성 주제 전체의 태그 기억을 먼저 채운다", async () => {
+  await withServer(async ({ mem, raw }) => {
+    const up = await mem.createTopic({ name: "상위" });
+    const child = (await raw.call("ws:topic:create", { name: "하위", parentId: up })).id;
+    const def = (await raw.call("ws:topic:create", { name: "기본", isDefault: true })).id;
+    const [a, b, c, d] = [
+      await mem.add(env("zebra one")), await mem.add(env("zebra two")),
+      await mem.add(env("zebra three")), await mem.add(env("zebra four")),
+    ];
+    await mem.linkTopic(up, [a]);
+    await mem.linkTopic(child, [b]);
+    await mem.linkTopic(def, [c]);
+    await setTopic(mem, "s1", child);
+    const rows = await mem.search(["zebra"], { sessionId: "s1", limit: 4 });
+    expect(rows.slice(0, 3).every((r) => r.topic)).toBe(true); // 적용·상위·기본 주제의 태그 기억
+    expect(rows.slice(0, 3).map((r) => r.id).sort()).toEqual([a, b, c].sort());
+    expect(rows[3]).toMatchObject({ id: d });
+    expect(rows[3]!.topic).toBeUndefined();
+  });
+}, 30000);
+
+const reg = (raw: Raw, sessionId: string, prompt: string, flag: object = { recommend: true }) =>
+  raw.call("ws:session:register", { sessionId, prompt, cwd: null, ...flag });
+const recommendedOf = async (raw: Raw, sessionId: string) =>
+  (await raw.call("ws:board")).sessions.find((s: any) => s.session_id === sessionId).recommended;
+
+test("권장: 첫 요청에만 후보를 싣는다", async () => {
+  await withServer(async ({ mem, raw }) => {
+    const dash = await mem.createTopic({ name: "대시보드", description: "화면" });
+    const rel = await mem.createTopic({ name: "릴리스" });
+    await mem.createTopic({ name: "무관" });
+    await mem.linkTopic(rel, [await mem.add(env("zebra giraffe 규칙"))]);
+    const first = await reg(raw, "s1", "대시보드 zebra giraffe 작업");
+    expect(first.recommend).toEqual({
+      topics: [
+        { id: dash, name: "대시보드", description: "화면", reasons: ["이름 일치"] },
+        { id: rel, name: "릴리스", description: "", reasons: ["관련 기억 1건"] },
+      ],
+    });
+    expect(await recommendedOf(raw, "s1")).toBe(1);
+    expect((await reg(raw, "s1", "대시보드 다시")).recommend).toBeUndefined(); // 두 번째 요청·재개
+  });
+}, 30000);
+
+test("권장: 적용 주제가 있으면 싣지 않는다", async () => {
+  await withServer(async ({ mem, raw }) => {
+    const t = await mem.createTopic({ name: "대시보드" });
+    await setTopic(mem, "s1", t);
+    expect((await reg(raw, "s1", "대시보드 작업")).recommend).toBeUndefined();
+    expect(await recommendedOf(raw, "s1")).toBe(1); // 표시만 켠다
+    await raw.call("ws:session:set", { sessionId: "s1", topicId: null });
+    expect((await reg(raw, "s1", "대시보드 작업")).recommend).toBeUndefined();
+  });
+}, 30000);
+
+test("권장: recommend_off·topic-recommend false", async () => {
+  await withServer(async ({ A, mem, raw }) => {
+    expect(loadConfig(A)["topic-recommend"]).toBe(true); // 기본값
+    await mem.createTopic({ name: "대시보드" });
+    await mem.registerSession({ sessionId: "s1" });
+    await raw.call("ws:session:set", { sessionId: "s1", recommendOff: true });
+    expect((await reg(raw, "s1", "대시보드 작업")).recommend).toBeUndefined();
+    expect(await recommendedOf(raw, "s1")).toBe(0); // 꺼져 있으면 계산도 표시도 하지 않는다
+    const cfgPath = join(A, ".claude", "nunchi.json");
+    writeFileSync(cfgPath, JSON.stringify({ ...JSON.parse(readFileSync(cfgPath, "utf8")), "topic-recommend": false }));
+    expect(loadConfig(A)["topic-recommend"]).toBe(false);
+    expect((await reg(raw, "s2", "대시보드 작업")).recommend).toBeUndefined();
+    expect(await recommendedOf(raw, "s2")).toBe(0);
+  });
+}, 30000);
+
+test("권장: 플래그 없는 등록은 recommended를 켜지 않는다", async () => {
+  await withServer(async ({ mem, raw }) => {
+    await mem.createTopic({ name: "대시보드" });
+    expect((await reg(raw, "s1", "대시보드 작업", {})).recommend).toBeUndefined(); // 구버전 훅
+    expect(await recommendedOf(raw, "s1")).toBe(0);
+    expect((await reg(raw, "s1", "")).recommend).toBeUndefined(); // 빈 프롬프트
+    expect(await recommendedOf(raw, "s1")).toBe(0);
+    expect((await reg(raw, "s1", "대시보드 작업")).recommend?.topics.length).toBe(1);
+  });
+}, 30000);
+
+test("권장: 후보 0개면 topics가 빈 배열", async () => {
+  await withServer(async ({ mem, raw }) => {
+    await mem.createTopic({ name: "대시보드" });
+    expect((await reg(raw, "s1", "릴리스 노트 작성")).recommend).toEqual({ topics: [] });
+  });
+}, 30000);
+
+test("권장: 기본 주제만 활성인 세션에도 싣고, 후보에 기본 주제와 그 상위는 없다", async () => {
+  await withServer(async ({ mem, raw }) => {
+    const up = await mem.createTopic({ name: "대시보드" });
+    await raw.call("ws:topic:create", { name: "대시보드 색상", parentId: up, isDefault: true });
+    const other = await mem.createTopic({ name: "대시보드 버튼" });
+    const r = await reg(raw, "s1", "대시보드 버튼 색상 수정");
+    expect(r.recommend.topics.map((t: any) => t.id)).toEqual([other]);
+  });
+}, 30000);
+
+test("mem:info: topicTags", async () => {
+  await withServer(async ({ raw }) => {
+    expect((await raw.call("mem:info")).topicTags).toBe(true);
   });
 }, 30000);
 
@@ -153,7 +493,7 @@ test("ws:topic:rate / unlink → 상태 파일 areas 갱신", async () => {
     const t = await mem.createTopic({ name: "A" });
     await mem.linkTopic(t, [m]);
     await setTopic(mem, "s1", t);
-    expect(readSessionState(docDir, "s1")?.topic?.areas).toEqual([]); // 주제 신뢰도 1 < 3
+    expect(readSessionState(docDir, "s1")?.topic?.areas.map((a) => a.id)).toEqual([m]); // 태그하면 주제 신뢰도와 무관하게 바로 들어온다
     await raw.call("ws:topic:rate", { topicId: t, memoryId: m, delta: 1 });
     expect((await raw.call("ws:topic:rate", { topicId: t, memoryId: m, delta: 1 })).confidence).toBe(3);
     expect(readSessionState(docDir, "s1")?.topic?.areas.map((a) => a.id)).toEqual([m]);

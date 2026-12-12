@@ -42,10 +42,13 @@ export interface NunchiConfig {
   "policy-priority": "nunchi" | "ponytail" | null;
   /** 종료 점검: 서브에이전트에 작업을 이만큼 맡기면 편집 10회와 같게 보고 점검한다. 0 = 서브에이전트 호출을 작업으로 보지 않는다 */
   "check-agent-calls": number;
+  /** 세션의 첫 작업 요청에 맞는 주제를 권장하고 사용자에게 묻는다. false면 서버가 후보를 계산하지 않는다 */
+  "topic-recommend": boolean;
 }
 
 export const DEFAULTS: NunchiConfig = {
   "check-agent-calls": 4,
+  "topic-recommend": true,
   "auto-start": true,
   path: ".claude/nunchi",
   port: null,
@@ -143,6 +146,7 @@ export function loadConfig(projectDir: string): NunchiConfig {
       Number.isInteger(merged["check-agent-calls"]) && (merged["check-agent-calls"] as number) >= 0
         ? (merged["check-agent-calls"] as number)
         : DEFAULTS["check-agent-calls"],
+    "topic-recommend": merged["topic-recommend"] !== false, // 명시적 false만 꺼짐
   };
 }
 
