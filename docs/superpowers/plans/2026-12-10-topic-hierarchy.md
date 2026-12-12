@@ -377,6 +377,13 @@ Task 13까지 끝나면 빌드해(`bun run build`, 게이트 A) 사용자에게 
 
 **Tests:** 60행 수정, `회귀: 단일 주제·상위 없음은 폴더 줄과 핵심 영역 제목 줄만 다르다`, `여러 주제 형식`, `여러 주제의 핵심 영역은 합쳐서 30개·좁은 주제 우선·중복 한 줄`, `기본 주제 표시 (기본)`, `예산 초과 시 줄이는 순서`, `폴더 없는 주제는 폴더 줄이 없다`.
 
+### Task 14b: rev 비교에서 `applied` 빼기 (2026-12-13 추가, 스펙 9절 18번)
+
+**Files:** Modify `memory/server.ts`(`syncSessionStates`) · Test `tests/workspace-socket.test.ts`
+
+- rev를 올릴지 정하는 비교는 `topics`의 각 항목에서 `applied`를 뺀 것과 "적용 주제가 하나라도 있는가"로 한다. 그 밖의 차이(`applied`만 바뀜, 대표 주제만 바뀜)는 파일만 고치고 rev는 그대로 둔다.
+- **Tests:** `rev 불변: 상속으로 활성인 상위를 직접 적용` — A › B에서 B를 적용한 뒤 A를 더해도 rev가 그대로이고 상태 파일의 A는 `applied: true`가 된다. `rev 증가: 기본 주제만 활성인 세션이 그 기본 주제를 직접 적용`.
+
 ### Task 15: 훅
 
 **Files:** Modify `hooks/user-prompt-submit.ts`, `hooks/session-start.ts`, `hooks/subagent-start.ts`, `hooks/post-tool-use.ts` · Test `tests/hooks.test.ts`
