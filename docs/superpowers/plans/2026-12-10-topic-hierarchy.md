@@ -1,5 +1,7 @@
 # 주제 계층화 · 주제 태그 · 권장 주제 질문 Implementation Plan
 
+> **진행(2026-12-13): 구간 1(Task 1–13)을 구현했고 빌드 뒤 `bun test` 214개가 통과했다. 사용자 결정(스펙 2절 21번)으로 확인 단계 A는 0.15.0 배포 전으로 미뤘다 — 구간 2는 그 결과를 기다리지 않고 시작한다. 아래 "확인 단계 A"와 "진행 단위"의 순서 문구보다 이 줄이 맞다. 구간 1에서 정한 세부는 스펙 9절 14–17번에 있다. Task 14는 `set`·`clear`·`ask` 응답을 `formatTopicsBlock`으로 바꾼다(지금은 대표 주제 하나만 보여서, 기본 주제만 활성인 세션에 "현재 주제 없음"이 나온다).**
+>
 > **상태: 사용자 확인 받음 (2026-12-12, 스펙 2절 17–20번) — 21개 태스크 전부를 dev에서 진행한다. 같은 날 스펙에 더해진 두 결정(핵심 영역 = 태그된 기억 전부, 기본 주제)을 아래 태스크에 반영했다.**
 >
 > **순서: `docs/superpowers/plans/2026-12-10-remaining-work.md`의 3·4단계다.** 그 문서의 1단계(대시보드 새 디자인 커밋)와 2단계(원격 dev 병합)가 먼저다. 순서·게이트가 그 문서와 다르면 그 문서가 맞다.
@@ -42,6 +44,18 @@
 | `tests/topic-format.test.ts` 60행 `작업공간: … — 이 폴더들 안에서 작업한다` | `참조 폴더: memory/dashboard, docs`로 | 14 |
 | `tests/topics.test.ts` 80행 `areas: 3+·observe 제외·코어 제외·30개 상한` | 이름에서 "3+"를 빼고, 주제 신뢰도 3 미만인 태그 기억도 들어오며 주제 신뢰도 내림차순임을 단언한다 | 4 |
 | `tests/workspace-socket.test.ts` 150행 `ws:topic:rate / unlink → 상태 파일 areas 갱신`의 156행 | "주제 신뢰도 1 < 3이라 빈 배열" 단언을 "태그하면 바로 들어온다"(`[m]`)로 고친다. 나머지 단언은 그대로 | 4 |
+
+2026-12-13 추가(스펙 3절 (바)) — 어긋남을 다루지 않는 테스트가 임시 프로젝트에 없는 폴더로 주제를 저장한다. **단언은 바꾸지 않고** 주제를 저장하기 전에 그 폴더를 임시 프로젝트에 만든다.
+
+| 위치 | 처리 | 태스크 |
+|---|---|---|
+| `tests/workspace-socket.test.ts` `주제 생성·소속·세션 설정 → 상태 파일 rev 1, areas 포함` | `src` 폴더를 만든다 | 8 |
+| `tests/workspace-socket.test.ts` `내용이 그대로면 rev 유지, 바뀌면 증가` | `x/y` 폴더를 만든다 | 8 |
+| `tests/hooks.test.ts` 예산 테스트(주제 20개, 폴더 `src`) | `src` 폴더를 만든다 | 8 |
+| `tests/hooks.test.ts` pre-tool-use 테스트(`src/`) | `src` 폴더를 만든다(Task 16에서 테스트째 삭제) | 8 |
+| `tests/mcp.test.ts` `topic_id 경로`가 든 테스트의 `create` | 폴더를 만들고 `session_id`를 넘긴다 | 12 |
+
+`tests/workspace-socket.test.ts` `이름 60·설명 200·폴더 200자 상한`은 고치지 않는다 — 길이 검사를 어긋남 검사보다 먼저 한다.
 
 `topic_id`를 읽는 단언(`tests/topics.test.ts` 135·159행, `tests/workspace-socket.test.ts` 184행, `tests/mcp.test.ts` 290행 `topic_id 경로`)과 "현재 주제 없음" 단언은 **고치지 않고 통과해야 한다.**
 
@@ -194,6 +208,7 @@ sessions       + recommend_off INTEGER NOT NULL DEFAULT 0
 **Produces:**
 - `ws:topic:create`·`ws:topic:update`: `parentId`, `sessionId`, `isDefault` 추가(`isDefault` 생략 = 유지)
 - 폴더 어긋남 상태(스펙 4.3): 서버 메모리의 `Map<string, "warned" | "ignored">`. 키 = `<범위>|<주제 키>`. 범위는 `sessionId`가 있으면 `s:<sid>`, 없으면 `c:<socket.id>`. 주제 키는 id, 생성 중이면 다듬은 이름
+  - 검사 대상은 저장하는 그 주제뿐이다(하위 주제는 보지 않는다 — 스펙 9절 14번). 길이 상한 검사가 먼저다
   - 저장 전에 `folderIssues`를 계산한다. 어긋남이 있고 상태가 없으면 `warned`로 두고 던진다: `폴더 어긋남 — <세부>. 다시 저장하면 그대로 저장한다`
   - `warned`·`ignored`에서 어긋난 저장이 오면 저장하고 `ignored`로 둔다
   - `warned`에서 어긋남 없는 저장이 오면 상태를 지운다
@@ -264,7 +279,7 @@ sessions       + recommend_off INTEGER NOT NULL DEFAULT 0
 - `sessionState(sessionId)` 반환에 `topics`, `recommendOff`
 - `registerSession(p)`의 입력에 `recommend?: boolean`, 반환에 `recommend?: { topics }`
 - `search`·`list`는 그대로(주제 이름 → id 변환은 MCP가 한다)
-- **구버전 서버 보호**(스펙 7절): 접속 때 받는 `mem:info`의 `topicTags`를 기억한다. 없으면 `topics`·`newTopics`가 있는 `record`, `setSessionTopics`, `parentId`가 있는 `createTopic`은 요청을 보내지 않고 던진다: `memory server가 구버전이다 — 서버를 종료한 뒤 다시 시작한다`. 새 필드를 쓰지 않는 호출은 그대로 보낸다
+- **구버전 서버 보호**(스펙 7절, 9절 15번): 새 필드를 쓰는 호출이 처음 올 때 `mem:info`를 한 번 물어 `topicTags`를 기억한다(접속 때의 프로젝트 확인은 `force`·`external-address`에서 건너뛰므로 거기에 기대지 않는다). `mem:info`가 실패하거나 `topicTags`가 없으면 `topics`·`newTopics`가 있는 `record`, `setSessionTopics`, `parentId`가 있는 `createTopic`은 요청을 보내지 않고 던진다: `memory server가 구버전이다 — 서버를 종료한 뒤 다시 시작한다`. 새 필드를 쓰지 않는 호출은 그대로 보낸다
 
 **Tests:** `구버전 서버: 새 필드 호출은 보내지 않고 실패한다` — `mem:info`에 `topicTags`가 없는 가짜 Socket.IO 서버를 띄워 `setSessionTopics`가 던지고 `ws:session:set`이 한 번도 오지 않았음을 확인한다. 기존 `setSessionTopic`은 그대로 보낸다.
 
@@ -279,7 +294,7 @@ sessions       + recommend_off INTEGER NOT NULL DEFAULT 0
   - `create`: `parent`(상위 주제 이름). `parent`나 `folders`가 오면 `session_id` 필수(`fail`)
   - `set`: `names: string[]`, `add: boolean`. 둘 다 없으면 기존대로 교체
   - `clear`: `name`·`topic_id`가 오면 그 주제만 뺀다
-  - `set`·`clear`: `recommend: boolean` — 세션의 권장 질문 켜고 끄기(주제 지정 없이 단독 가능)
+  - `set`·`clear`: `recommend: boolean` — 세션의 권장 질문 켜고 끄기. `set`에 `recommend`만 주면 주제는 그대로 둔다. `clear`는 `recommend`가 와도 해제를 한다(지정 없으면 전부)
   - `list`: 주제마다 `parent`(이름), `depth`, `missing`, `outside`. 기본 주제에는 `default: true`. 기본 주제를 지정·해제하는 입력은 만들지 않는다(대시보드 전용, 스펙 4.12)
   - `link`·`unlink`의 주제 미지정 시 대표 주제(`sessionState().topic`) — 기존 코드 그대로 동작한다
   - `set`·`clear`의 응답은 Task 14의 여러 주제 렌더링(`formatTopicsBlock`)을 쓴다. Task 14 전에는 대표 주제 하나로 `formatTopicBlock`
@@ -433,7 +448,7 @@ Task 13까지 끝나면 빌드해(`bun run build`, 게이트 A) 사용자에게 
 ### Task 21: 빌드·전체 테스트·보고
 
 - 게이트 A → `bun run build` → `bun test` 전체 통과.
-- 사용자에게 보고한다. 버전 올리기(0.15.0)와 배포는 이 계획의 범위가 아니다(종합 문서 7단계) — 사용자가 지시하면 `nunchi:version-update` 스킬 절차를 따른다. 변경 내역에는 스펙 3절의 동작 변경 다섯 가지((가)–(마))와 기본 주제를 적는다.
+- 사용자에게 보고한다. 버전 올리기(0.15.0)와 배포는 이 계획의 범위가 아니다(종합 문서 7단계) — 사용자가 지시하면 `nunchi:version-update` 스킬 절차를 따른다. 변경 내역에는 스펙 3절의 동작 변경 여섯 가지((가)–(바))와 기본 주제를 적는다.
 
 ---
 
