@@ -151,3 +151,11 @@ test("대시보드 정적 파일: 주제 상세 오류 표시·검색 순번 가
   expect(html).not.toMatch(/<h3><button class="tcard-open"/);
   expect(dash("style.css")).toContain(".tcard h2 {");
 });
+
+test("대시보드 정적 파일: hidden 전역 규칙·브라우저 기본 알림창 미사용", () => {
+  const dash = (f: string) => readFileSync(join(import.meta.dir, "..", "memory", "dashboard", f), "utf8");
+  // 화면 전환은 거의 전부 hidden 속성 — display를 지정한 요소(flex·grid)도 숨겨지려면 전역 규칙이 필요하다
+  expect(dash("style.css")).toMatch(/\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}/);
+  // 삭제 확인·오류는 페이지 안 대화상자와 알림 줄로 표시한다 (confirm·alert는 화면 흐름을 끊는다)
+  expect(dash("index.html")).not.toMatch(/\b(confirm|alert)\(/);
+});
