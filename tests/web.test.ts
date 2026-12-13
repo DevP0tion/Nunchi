@@ -152,6 +152,80 @@ test("대시보드 정적 파일: 주제 상세 오류 표시·검색 순번 가
   expect(dash("style.css")).toContain(".tcard h2 {");
 });
 
+test("대시보드 정적 파일: 인라인 스크립트가 문법 오류 없이 해석된다", () => {
+  const html = readFileSync(join(import.meta.dir, "..", "memory", "dashboard", "index.html"), "utf8");
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+  expect(script).toBeString();
+  expect(() => new Function(script!)).not.toThrow(); // 실행하지 않고 해석만 — 오타 하나가 대시보드 전체를 멈춘다
+});
+
+test("대시보드 정적 파일: 주제 계층·세션 칩·기본 주제·폴더 어긋남 (계획 5부)", () => {
+  const dash = (f: string) => readFileSync(join(import.meta.dir, "..", "memory", "dashboard", f), "utf8");
+  const html = dash("index.html");
+  const css = dash("style.css");
+  // 폴더는 참조 — "작업공간 폴더" 표기는 남지 않는다
+  expect(html).toContain("참조 폴더");
+  expect(html).not.toContain("작업공간 폴더");
+  // 보드: 상위 이름 경로는 제목(h2) 위, 기본·어긋남은 글자로
+  expect(html).toContain('<p class="tpath">');
+  expect(html).toContain('.join(" › ")');
+  expect(html).toContain('<span class="tag">기본</span>');
+  expect(html).toContain('id="dt-tag" class="tag" hidden>기본</span>');
+  for (const s of ["없는 폴더", "상위 폴더 밖"]) expect(html).toContain(`${"${ic(\"alert\")}"}${s}`);
+  expect(css).toMatch(/\.tag\b/);
+  expect(css).toContain(".flag {");
+  // 세션 칩: 적용 주제의 카드마다 — 같은 세션의 칩이 여러 카드에 있어도 data-key가 겹치지 않는다
+  expect(html).toContain("x.id === tid && x.applied");
+  expect(html).toContain('data-key="s:${esc(s.session_id)}:${tid ?? ""}"');
+  expect(html).toContain('.tcard[data-tid="${keep.tid}"] .agent[data-sid="${CSS.escape(keep.sid)}"]');
+  // 상위 주제 선택·기본 주제 확인란 (상세·새 주제 대화상자)
+  for (const id of ["dt-parent", "td-parent", "dt-default", "td-default", "dt-children"]) expect(html).toContain(`id="${id}"`);
+  expect(html.match(/기본 주제 — 모든 세션에 항상 반영/g)?.length).toBe(2);
+  expect(html).not.toContain("모든 세션에 항상 적용");
+  expect(html).toContain("`지금 기본 주제: ${other.name} — 저장하면 바뀐다`");
+  // 상세는 바꾸는 즉시 저장 — 상세의 저장은 모두 saveTopic을 거친다 (거부된 요청을 "그대로 저장"이 다시 보내도록)
+  expect(html).toContain("saveTopic({ parentId: v })");
+  // 방향키는 누를 때마다 change가 난다 — 키보드로 바꾼 값은 Enter·포커스 이동 때만 저장한다
+  expect(html).toContain('$("dt-parent").addEventListener("change", () => { if (!parentByKey) saveParent(); })');
+  expect(html).toContain('$("dt-parent").addEventListener("blur", () => { if (parentByKey) saveParent(); })');
+  expect(html).toContain('saveTopic({ isDefault: $("dt-default").checked })');
+  expect(html).toContain("const setFolders = (folders) => saveTopic({ folders });");
+  expect(html.match(/req\("ws:topic:update"/g)?.length).toBe(1); // sendTopic 안의 한 곳뿐
+  expect(html).toContain('parentId: tidOf($("td-parent").value)');
+  expect(html).toContain('isDefault: $("td-default").checked');
+  // 폴더 어긋남 경고 → 서버 문구 그대로 + "그대로 저장"이 거부된 요청을 바꾸지 않고 다시 보낸다
+  expect(html).toContain('id="dt-retry" hidden>그대로 저장</button>');
+  expect(html).toContain('startsWith("폴더 어긋남")');
+  expect(html).toContain("catch (e) { e.again = p; throw e; }");
+  expect(html).toContain("await sendTopic(p);");
+});
+
+test("대시보드 정적 파일: 세션 주제 변경은 요청 한 번 — 이동 폼·드래그 (계획 5부)", () => {
+  const html = readFileSync(join(import.meta.dir, "..", "memory", "dashboard", "index.html"), "utf8");
+  for (const s of [">옮기기<", ">추가로 적용<", ">이 주제 빼기<", '"권장 질문 켜기" : "권장 질문 끄기"', ">취소<"])
+    expect(html).toContain(s);
+  // 옮기기 = 적용 주제 − 원래 카드 + 대상 (교체 한 번), 추가·빼기·전부 해제·권장만
+  expect(html).toContain("topicIds: [...cur.filter((x) => x !== from), to]");
+  expect(html).toContain("topicIds: [to], add: true");
+  expect(html).toContain("topicIds: [from], remove: true");
+  expect(html).toContain("{ sessionId: sid, topicId: null }");
+  expect(html).toContain("{ sessionId: sid, recommendOff: !s.recommend_off }");
+  // 예전 방식(대표 주제 하나로 교체)은 남지 않는다
+  expect(html).not.toMatch(/topicId: tid\b/);
+  expect(html).not.toContain("s.topic_id");
+  // 드래그는 원래 카드의 주제를 별도 MIME으로 싣는다
+  expect(html).toContain("ev.dataTransfer.setData(FROM_MIME,");
+  expect(html).toContain("moveSession(ev.dataTransfer.getData(SID_MIME), tidOf(ev.dataTransfer.getData(FROM_MIME)), cardTid(card))");
+});
+
+test("대시보드 정적 파일: Memory 탭 주제 필터 (계획 5부)", () => {
+  const html = readFileSync(join(import.meta.dir, "..", "memory", "dashboard", "index.html"), "utf8");
+  expect(html).toMatch(/<label>주제 <select id="flt-topic"[^>]*><option value="">전체<\/option><\/select><\/label>/);
+  expect(html).toMatch(/function applyFilters[\s\S]*?\(!tagged \|\| tagged\.has\(e\.id\)\)/);
+  expect(html).toContain("tagged = new Set(r.members.map((m) => m.id))");
+  expect(html).toContain('$("flt-topic").value !== ""'); // filtersActive
+});
+
 test("대시보드 정적 파일: hidden 전역 규칙·브라우저 기본 알림창 미사용", () => {
   const dash = (f: string) => readFileSync(join(import.meta.dir, "..", "memory", "dashboard", f), "utf8");
   // 화면 전환은 거의 전부 hidden 속성 — display를 지정한 요소(flex·grid)도 숨겨지려면 전역 규칙이 필요하다

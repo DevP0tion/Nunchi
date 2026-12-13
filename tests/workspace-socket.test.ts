@@ -272,6 +272,41 @@ test("보드: parent_id·depth·missing·outside와 세션의 topics", async () 
   });
 }, 30000);
 
+test("대시보드 칩 옮기기: 적용 주제 − 원래 카드 + 대상을 한 번에 교체, 보드에 적용 주제가 모두 applied", async () => {
+  await withServer(async ({ mem, raw }) => {
+    const [a, b, c] = [await mem.createTopic({ name: "A" }), await mem.createTopic({ name: "B" }), await mem.createTopic({ name: "C" })];
+    await mem.registerSession({ sessionId: "s1" });
+    const set = (p: object) => raw.call("ws:session:set", { sessionId: "s1", ...p });
+    const onBoard = async () => (await raw.call("ws:board")).sessions[0].topics;
+    await set({ topicIds: [a, b] });
+    expect(await onBoard()).toEqual([{ id: a, applied: true }, { id: b, applied: true }]); // 두 카드에 칩
+    await set({ topicIds: [a, c] }); // B 카드의 칩을 C 카드로 — [a, b] − b + c
+    expect(await onBoard()).toEqual([{ id: a, applied: true }, { id: c, applied: true }]);
+    await set({ topicIds: [b], add: true }); // 추가로 적용
+    expect(await onBoard()).toEqual([{ id: a, applied: true }, { id: b, applied: true }, { id: c, applied: true }]);
+    await set({ topicIds: [a], remove: true }); // 이 주제 빼기
+    expect(await onBoard()).toEqual([{ id: b, applied: true }, { id: c, applied: true }]);
+    await set({ topicId: null }); // "주제 없음" 카드로
+    expect(await onBoard()).toEqual([]);
+  });
+}, 30000);
+
+test("대시보드 상위 주제 변경: sessionId 없이 parentId만 — 어긋남 거부 뒤 같은 요청을 다시 보내면 저장", async () => {
+  await withServer(async ({ A, raw }) => {
+    mkdirSync(join(A, "src"));
+    mkdirSync(join(A, "docs"));
+    const up = (await raw.call("ws:topic:create", { name: "상위", folders: ["src"] })).id;
+    const child = (await raw.call("ws:topic:create", { name: "하위", folders: ["docs"] })).id;
+    const p = { id: child, parentId: up };
+    const first = await raw.call("ws:topic:update", p);
+    expect(first.ok).toBe(false);
+    expect(first.error).toStartWith(`Error: 폴더 어긋남 — 상위 주제 "상위"의 폴더 밖: docs`); // 화면은 "Error: "를 떼고 startsWith로 가른다
+    expect((await raw.call("ws:board")).topics.find((t: any) => t.id === child).parent_id).toBe(null);
+    expect((await raw.call("ws:topic:update", p)).updated).toBe(true);
+    expect((await raw.call("ws:board")).topics.find((t: any) => t.id === child)).toMatchObject({ parent_id: up, depth: 2, outside: ["docs"] });
+  });
+}, 30000);
+
 test("기본 주제: 소켓으로 지정·교체, 보드의 is_default, topicId: null로 해제해도 활성", async () => {
   await withServer(async ({ mem, raw }) => {
     const a = (await raw.call("ws:topic:create", { name: "A", isDefault: true })).id;
