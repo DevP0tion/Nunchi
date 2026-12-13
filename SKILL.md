@@ -34,7 +34,7 @@ description: 작업 강도 보정 규약. 프로젝트별 보정 DB(memory.db me
 - 관찰은 자동 불러오기(코어 주입·매 메시지 검색)에서 제외된다. `nunchi_search`/`nunchi_list`에 `section: observe`를 명시할 때만 조회된다.
 - 기록: `nunchi_record(section: observe, ...)`. 관련 기존 항목이 있으면 `parent`로 계보를 연결한다.
 - 승격: 같은 신호가 반복 확인되면 `nunchi_update(action: promote, id: 대표 관찰, sources: 추가 관찰 id, section/area/rule/evidence: 새 항목)` — 출처 관찰들이 계보(sources·promoted_to)로 보존된다. 이미 보정 항목으로 기록한 뒤 같은 신호의 관찰을 발견했으면 `nunchi_update(action: promote, id: 관찰, into: 기존 항목 id)`로 흡수한다 — 새 항목을 만들지 않고 계보만 건다. 승격 사다리: 관찰 → 보정 항목(신뢰도 1~2) → 코어(3+, confirm으로 승격).
-- 트리 조회: `nunchi_list(tree: id)`가 승격 계보·도메인 형제(area "[도메인: …]" 관례)·자유 참조(`nunchi_update(action: link, refs: [...])`)를 반환한다.
+- 트리 조회: `nunchi_list(tree: id)`가 승격 계보·도메인 형제(area "[도메인: …]" 관례)·자유 참조(`nunchi_update(action: link, refs: [...])`)·역참조(이 항목을 참조로 가리키는 항목)를 반환한다.
 - 정제: 30일 경과 또는 60건 초과의 미승격 관찰은 정제(pruning) 후보다. 자동 삭제는 없다 — remove로만 소멸한다.
 
 **기록 응답의 유사 후보**: `nunchi_record`는 방금 기록한 항목과 area 단어가 2개 이상 겹치는 기존 항목(관찰 포함, 최대 3건)을 `similar`로 돌려준다. 후보가 오면 방금 기록한 항목과의 관계를 보고 조치한다.

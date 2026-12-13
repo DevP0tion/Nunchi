@@ -404,7 +404,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 }
 
 /* ── 표 ─────────────────────────────────────────────────── */
-.tablewrap { overflow-x: auto; } /* 좁은 화면에서 표만 가로 스크롤 — 페이지는 넘치지 않게 */
+.tablewrap { overflow-x: auto; container-type: inline-size; } /* 좁은 화면에서 표만 가로 스크롤 — 페이지는 넘치지 않게. 안쪽 줄이 이 폭(cqw)을 쓴다 */
 table { width: 100%; min-width: 860px; border-collapse: collapse; }
 th, td {
   text-align: left;
@@ -434,6 +434,16 @@ tbody tr:hover { background: var(--subtle); }
 .mt-lbl { font-size: 12px; font-weight: 600; color: var(--text-2); }
 .mt-chip { padding: 1px 2px 1px 10px; background: var(--card); border: 1px solid var(--stroke-2); border-radius: 4px; }
 .mt-add { display: flex; gap: 6px; margin-left: auto; }
+/* 관계 줄 — 계보·참조·역참조 칩 (누르면 그 항목이 열린다) */
+.mr { margin-top: 8px; }
+/* 종류별 묶음 — 줄이 바뀔 때 라벨이 칩과 떨어지지 않게 */
+.mr-g { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
+.mr-lbl { white-space: nowrap; }
+/* 표가 가로로 스크롤되는 좁은 화면에서도 첨부·관계 줄은 보이는 폭 안에서 줄바꿈한다 (12px = 칸 안쪽 여백) */
+.mem-topics .mt { position: sticky; left: 12px; max-width: calc(100cqw - 24px); }
+.rel-chip { max-width: 100%; min-height: 24px; padding: 1px 10px; }
+.rel-chip .mark { flex: none; }
+.rel-area { max-width: 28ch; overflow: hidden; text-overflow: ellipsis; }
 /* 작은 지우기 단추 — 칩·목록 줄의 ✕ */
 .x {
   flex: none;

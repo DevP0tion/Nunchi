@@ -211,12 +211,12 @@ server.registerTool(
   "nunchi_list",
   {
     description:
-      "보정 항목·작업 기록 전량/필터 조회. 항목 전체가 몇 KB 규모이므로 판단이 중요할 때는 전량을 읽고 인컨텍스트에서 직접 선별하는 것이 가장 정확하다 (recall 100%). section: task로 작업 기록만, section: observe로 관찰만(기본 목록에서는 제외) 조회할 수 있다. tree: id를 지정하면 해당 항목의 관계 트리(승격 계보·도메인 형제·자유 참조)만 반환한다.",
+      "보정 항목·작업 기록 전량/필터 조회. 항목 전체가 몇 KB 규모이므로 판단이 중요할 때는 전량을 읽고 인컨텍스트에서 직접 선별하는 것이 가장 정확하다 (recall 100%). section: task로 작업 기록만, section: observe로 관찰만(기본 목록에서는 제외) 조회할 수 있다. tree: id를 지정하면 해당 항목의 관계 트리(승격 계보·도메인 형제·자유 참조·역참조)만 반환한다.",
     inputSchema: {
       section: section.optional(),
       minConfidence: z.number().int().min(1).optional(),
       tree: z.number().int().optional()
-        .describe("지정 시 해당 항목의 관계 트리(entry/parent/sources/promotedTo/domain/siblings/refs)만 반환"),
+        .describe("지정 시 해당 항목의 관계 트리(entry/parent/sources/promotedTo/domain/siblings/refs/backrefs)만 반환"),
       ids: z.array(z.number().int()).optional().describe("지정 시 이 id들의 항목 전문만 반환 (주입된 `#id · area` 줄의 전문 조회용)"),
       topic,
     },

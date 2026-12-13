@@ -218,6 +218,19 @@ test("대시보드 정적 파일: 세션 주제 변경은 요청 한 번 — 이
   expect(html).toContain("moveSession(ev.dataTransfer.getData(SID_MIME), tidOf(ev.dataTransfer.getData(FROM_MIME)), cardTid(card))");
 });
 
+test("대시보드 정적 파일: Memory 탭 관계 줄 — 계보·참조·역참조", () => {
+  const dash = (f: string) => readFileSync(join(import.meta.dir, "..", "memory", "dashboard", f), "utf8");
+  const html = dash("index.html");
+  expect(html).toContain('req("mem:tree"');
+  for (const label of ["부모", "출처 관찰", "승격됨", "참조", "참조됨"]) expect(html).toContain(label);
+  expect(html).toContain('data-act="rel-open"');
+  expect(html).toContain('aria-label="#${e.id} 항목 열기"');
+  // 필터에 가려진 항목의 칩 — "초기화"와 같은 길로 필터를 푼 뒤 연다
+  expect(html).toContain("if (!rowCache.some((r) => r.id === id)) await resetFilters();");
+  expect(html).toContain('$("btn-refresh").onclick = resetFilters;');
+  expect(dash("style.css")).toContain(".mr-lbl");
+});
+
 test("대시보드 정적 파일: Memory 탭 주제 필터 (계획 5부)", () => {
   const html = readFileSync(join(import.meta.dir, "..", "memory", "dashboard", "index.html"), "utf8");
   expect(html).toMatch(/<label>주제 <select id="flt-topic"[^>]*><option value="">전체<\/option><\/select><\/label>/);

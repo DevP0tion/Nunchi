@@ -367,7 +367,21 @@
     }
 
     // 행을 누르면(Enter·Space 포함) 아래에 주제 첨부 줄이 열린다 — 소속 주제 칩(✕로 빼기)과 첨부할 주제 선택
-    let memOpen = null; // { id, tids } — 첨부 줄이 열린 기억과 그 기억이 속한 주제 id
+    let memOpen = null; // { id, tids, tree } — 첨부 줄이 열린 기억, 그 기억이 속한 주제 id, 관계 트리(mem:tree)
+    // 관계 줄 — 계보(부모·출처 관찰·승격 대상)와 참조·역참조. 칩을 누르면 그 항목이 열린다
+    const REL = [
+      ["부모", (t) => (t.parent ? [t.parent] : [])],
+      ["출처 관찰", (t) => t.sources],
+      ["승격됨 →", (t) => (t.promotedTo ? [t.promotedTo] : [])],
+      ["참조", (t) => t.refs],
+      ["참조됨", (t) => t.backrefs ?? []], // 구버전 서버의 트리에는 backrefs가 없다
+    ];
+    function memRelRow(tree) {
+      const groups = tree ? REL.map(([label, get], k) => [label, get(tree), k]).filter(([, es]) => es.length) : [];
+      if (!groups.length) return "";
+      return `<div class="mt mr">${groups.map(([label, es, k]) => `<span class="mr-g"><span class="mt-lbl mr-lbl">${label}</span>${es.map((e) =>
+        `<button class="chip rel-chip" data-act="rel-open" data-id="${e.id}" data-key="rel:${k}:${e.id}" aria-label="#${e.id} 항목 열기" title="${esc(e.area)}">#${e.id} <span class="mark sec-${esc(e.section)}" aria-hidden="true"></span><span class="rel-area">${esc(e.area)}</span></button>`).join("")}</span>`).join("")}</div>`;
+    }
     function memTopicsRow(id) {
       const name = new Map(board.topics.map((t) => [t.id, t.name]));
       const own = memOpen.tids.filter((t) => name.has(t));
@@ -380,20 +394,34 @@
             <select data-key="mt:sel" aria-label="#${id}를 첨부할 주제">${rest.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>
             <button type="submit" class="primary" data-key="mt:go">첨부</button></form>`
           : board.topics.length ? "" : '<span class="muted">아직 주제가 없습니다. WorkSpace 탭에서 만드세요.</span>'}
-      </div></td></tr>`;
+      </div>${memRelRow(memOpen.tree)}</td></tr>`;
+    }
+    async function loadMem(id) {
+      const [t, r] = await Promise.all([req("ws:memory:topics", { id }), req("mem:tree", { id })]);
+      return { id, tids: t.topicIds, tree: r.tree };
     }
     async function toggleMem(id) {
-      memOpen = memOpen?.id === id ? null : { id, tids: (await req("ws:memory:topics", { id })).topicIds };
+      memOpen = memOpen?.id === id ? null : await loadMem(id);
       render(rowCache);
       document.querySelector(`#rows tr[data-id="${id}"]`)?.focus();
     }
     async function loadMemTopics() {
       const id = memOpen?.id;
       if (id == null) return;
-      const { topicIds } = await req("ws:memory:topics", { id });
+      const m = await loadMem(id);
       if (memOpen?.id !== id) return; // 그사이 닫히거나 다른 기억이 열림
-      memOpen.tids = topicIds;
+      memOpen = m;
       render(rowCache);
+    }
+    /** 관계 칩 — 그 항목을 연다(토글 아님). 검색어·필터에 가려져 있으면 먼저 푼다 */
+    async function openMem(id) {
+      if (!rowCache.some((r) => r.id === id)) await resetFilters();
+      if (!rowCache.some((r) => r.id === id)) return; // 그사이 삭제됨
+      memOpen = await loadMem(id);
+      render(rowCache);
+      const tr = document.querySelector(`#rows tr[data-id="${id}"]`);
+      tr?.scrollIntoView({ block: "nearest" });
+      tr?.focus();
     }
 
     function render(rows) {
@@ -402,7 +430,7 @@
       const key = $("rows").contains(document.activeElement) ? document.activeElement.dataset.key : null;
       $("rows").innerHTML = rows.length ? rows.map((e) => `
         <tr data-id="${e.id}" data-key="m:${e.id}" tabindex="0" class="${memOpen?.id === e.id ? "open" : ""}"
-          aria-expanded="${memOpen?.id === e.id}" title="눌러서 주제 첨부">
+          aria-expanded="${memOpen?.id === e.id}" title="눌러서 주제 첨부·관계 보기">
           <td class="num">${e.id}</td>
           <td><span class="chip"><span class="mark sec-${esc(e.section)}" aria-hidden="true"></span>${esc(e.section)}</span></td>
           <td>${esc(e.area)}${isCore(e) ? '<span class="core">코어</span>' : ""}</td>
@@ -497,7 +525,8 @@
       }
       const id = Number(b.dataset.id);
       // 첨부·빼기는 요청만 — 화면은 ws:changed가 다시 그린다
-      if (b.dataset.act === "mt-out") await req("ws:topic:unlink", { topicId: Number(b.dataset.tid), memoryIds: [id] });
+      if (b.dataset.act === "rel-open") await openMem(id);
+      else if (b.dataset.act === "mt-out") await req("ws:topic:unlink", { topicId: Number(b.dataset.tid), memoryIds: [id] });
       else if (b.dataset.act === "remove") {
         const cur = rowCache.find((r) => r.id === id);
         if (await ask(`#${id} 항목을 삭제할까요?`, cur ? `${cur.area} ${cur.rule}` : "")) { await req("mem:remove", { id }); await refresh(); }
@@ -574,7 +603,7 @@
     $("f-cancel").onclick = () => $("editor-dialog").close();
     $("btn-add").onclick = () => openEditor(null);
     $("btn-search").onclick = search;
-    $("btn-refresh").onclick = () => {
+    async function resetFilters() {
       $("q").value = "";
       secFilter.clear();
       coreOnly = false;
@@ -585,8 +614,9 @@
       $("flt-topic").value = "";
       tagged = null;
       syncTiles();
-      refresh();
-    };
+      await refresh();
+    }
+    $("btn-refresh").onclick = resetFilters;
     $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
     $("btn-doc").onclick = async () => {
       const el = $("doc");
