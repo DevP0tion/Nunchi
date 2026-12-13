@@ -16900,7 +16900,7 @@ import { tmpdir } from "os";
 import { basename, extname, join as join4, resolve as resolve3, sep } from "path";
 
 // memory/store.ts
-import { existsSync as existsSync3, readFileSync as readFileSync2, renameSync } from "fs";
+import { existsSync as existsSync3, readFileSync as readFileSync3, renameSync as renameSync2 } from "fs";
 
 // memory/topics.ts
 import { existsSync as existsSync2 } from "fs";
@@ -16922,6 +16922,91 @@ function inWorkspace(projectDir, folders, filePath) {
     const folder = norm(projectDir, f);
     return file === folder || file.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
   });
+}
+
+// memory/session-state.ts
+import { mkdirSync, readFileSync as readFileSync2, readdirSync, renameSync, rmSync, writeFileSync } from "fs";
+import { dirname, join as join2 } from "path";
+var TOPIC_AREA_MAX = 30;
+function sessionsDir(docDir) {
+  return join2(docDir, "sessions");
+}
+var SAFE_ID = /^[A-Za-z0-9_-]+$/;
+function deliveredName(sid, agentId) {
+  if (!SAFE_ID.test(sid))
+    return null;
+  if (!agentId)
+    return `${sid}.delivered`;
+  return SAFE_ID.test(agentId) ? `${sid}.${agentId}.delivered` : null;
+}
+function writeAtomic(path, data) {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, data);
+  renameSync(tmp, path);
+}
+function writeSessionState(docDir, sid, s) {
+  if (!SAFE_ID.test(sid))
+    return;
+  writeAtomic(join2(sessionsDir(docDir), `${sid}.json`), JSON.stringify(s));
+}
+function readSessionState(docDir, sid) {
+  if (!SAFE_ID.test(sid))
+    return null;
+  try {
+    const s = JSON.parse(readFileSync2(join2(sessionsDir(docDir), `${sid}.json`), "utf8"));
+    return s && typeof s.rev === "number" ? s : null;
+  } catch {
+    return null;
+  }
+}
+function readDelivered(docDir, sid, agentId) {
+  const name = deliveredName(sid, agentId);
+  if (!name)
+    return 0;
+  try {
+    const n = parseInt(readFileSync2(join2(sessionsDir(docDir), name), "utf8"), 10);
+    return Number.isNaN(n) ? 0 : n;
+  } catch {
+    return 0;
+  }
+}
+function writeDelivered(docDir, sid, agentId, rev) {
+  const name = deliveredName(sid, agentId);
+  if (name)
+    writeAtomic(join2(sessionsDir(docDir), name), String(rev));
+}
+function readInjected(docDir, sid) {
+  if (!SAFE_ID.test(sid))
+    return {};
+  try {
+    const m = JSON.parse(readFileSync2(join2(sessionsDir(docDir), `${sid}.injected`), "utf8"));
+    return m && typeof m === "object" ? m : {};
+  } catch {
+    return {};
+  }
+}
+function writeInjected(docDir, sid, m) {
+  if (SAFE_ID.test(sid))
+    writeAtomic(join2(sessionsDir(docDir), `${sid}.injected`), JSON.stringify(m));
+}
+function clearInjected(docDir, sid) {
+  if (SAFE_ID.test(sid))
+    rmSync(join2(sessionsDir(docDir), `${sid}.injected`), { force: true });
+}
+function removeSessionFiles(docDir, sid) {
+  if (!SAFE_ID.test(sid))
+    return;
+  const dir = sessionsDir(docDir);
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const n of names)
+    if (n.startsWith(`${sid}.`))
+      rmSync(join2(dir, n), { force: true });
 }
 
 // memory/tokens.ts
@@ -16966,7 +17051,6 @@ function skipsSearch(prompt) {
 
 // memory/topics.ts
 var SESSION_TTL_HOURS = 24;
-var TOPIC_AREA_MAX = 30;
 var TOPIC_DEPTH_MAX = 5;
 var RECOMMEND_NAME = 3;
 var RECOMMEND_DESC = 1;
@@ -17943,97 +18027,13 @@ function renderMemoryDoc(store, projectName) {
 function importLegacyDoc(store, docPath) {
   if (store.stamp() !== null || !existsSync3(docPath))
     return null;
-  const { entries, skipped } = parseLegacyDoc(readFileSync2(docPath, "utf8"));
+  const { entries, skipped } = parseLegacyDoc(readFileSync3(docPath, "utf8"));
   for (const e of entries)
     store.add(e);
   if (skipped)
     console.error(`[nunchi] \uC784\uD3EC\uD2B8: \uD30C\uC2F1 \uBD88\uAC00 \uD56D\uBAA9 ${skipped}\uAC74 \uAC74\uB108\uB700 (\uC6D0\uBCF8 .imported \uCC38\uC870)`);
-  renameSync(docPath, docPath + ".imported");
+  renameSync2(docPath, docPath + ".imported");
   return entries.length;
-}
-
-// memory/session-state.ts
-import { mkdirSync, readFileSync as readFileSync3, readdirSync, renameSync as renameSync2, rmSync, writeFileSync } from "fs";
-import { dirname, join as join2 } from "path";
-function sessionsDir(docDir) {
-  return join2(docDir, "sessions");
-}
-var SAFE_ID = /^[A-Za-z0-9_-]+$/;
-function deliveredName(sid, agentId) {
-  if (!SAFE_ID.test(sid))
-    return null;
-  if (!agentId)
-    return `${sid}.delivered`;
-  return SAFE_ID.test(agentId) ? `${sid}.${agentId}.delivered` : null;
-}
-function writeAtomic(path, data) {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, data);
-  renameSync2(tmp, path);
-}
-function writeSessionState(docDir, sid, s) {
-  if (!SAFE_ID.test(sid))
-    return;
-  writeAtomic(join2(sessionsDir(docDir), `${sid}.json`), JSON.stringify(s));
-}
-function readSessionState(docDir, sid) {
-  if (!SAFE_ID.test(sid))
-    return null;
-  try {
-    const s = JSON.parse(readFileSync3(join2(sessionsDir(docDir), `${sid}.json`), "utf8"));
-    return s && typeof s.rev === "number" ? s : null;
-  } catch {
-    return null;
-  }
-}
-function readDelivered(docDir, sid, agentId) {
-  const name = deliveredName(sid, agentId);
-  if (!name)
-    return 0;
-  try {
-    const n = parseInt(readFileSync3(join2(sessionsDir(docDir), name), "utf8"), 10);
-    return Number.isNaN(n) ? 0 : n;
-  } catch {
-    return 0;
-  }
-}
-function writeDelivered(docDir, sid, agentId, rev) {
-  const name = deliveredName(sid, agentId);
-  if (name)
-    writeAtomic(join2(sessionsDir(docDir), name), String(rev));
-}
-function readInjected(docDir, sid) {
-  if (!SAFE_ID.test(sid))
-    return {};
-  try {
-    const m = JSON.parse(readFileSync3(join2(sessionsDir(docDir), `${sid}.injected`), "utf8"));
-    return m && typeof m === "object" ? m : {};
-  } catch {
-    return {};
-  }
-}
-function writeInjected(docDir, sid, m) {
-  if (SAFE_ID.test(sid))
-    writeAtomic(join2(sessionsDir(docDir), `${sid}.injected`), JSON.stringify(m));
-}
-function clearInjected(docDir, sid) {
-  if (SAFE_ID.test(sid))
-    rmSync(join2(sessionsDir(docDir), `${sid}.injected`), { force: true });
-}
-function removeSessionFiles(docDir, sid) {
-  if (!SAFE_ID.test(sid))
-    return;
-  const dir = sessionsDir(docDir);
-  let names;
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return;
-  }
-  for (const n of names)
-    if (n.startsWith(`${sid}.`))
-      rmSync(join2(dir, n), { force: true });
 }
 
 // memory/server.ts
@@ -18212,6 +18212,7 @@ if (import.meta.main) {
       dropFiles(id);
       dropGate(`s:${id}`);
     });
+    const revKey = (ts) => JSON.stringify(ts && ts.map(({ applied, ...t }) => t));
     function syncSessionStates() {
       for (const row of topics.sessions()) {
         try {
@@ -18219,9 +18220,10 @@ if (import.meta.main) {
           const cur = readSessionState(docDir, row.session_id);
           if (!cur && !want.topics.length)
             continue;
-          const same = JSON.stringify(cur?.topics ?? (cur?.topic ? null : [])) === JSON.stringify(want.topics);
-          if (same && JSON.stringify(cur.topic) === JSON.stringify(want.topic))
+          const curTopics = cur?.topics ?? (cur?.topic ? null : []);
+          if (JSON.stringify([curTopics, cur?.topic]) === JSON.stringify([want.topics, want.topic]))
             continue;
+          const same = revKey(curTopics) === revKey(want.topics);
           writeSessionState(docDir, row.session_id, { rev: same ? row.topic_rev : topics.bumpRev(row.session_id), ...want });
         } catch (e) {
           console.error(`[nunchi] \uC138\uC158 \uC0C1\uD0DC \uD30C\uC77C \uC4F0\uAE30 \uC2E4\uD328 (${row.session_id}): ${e}`);

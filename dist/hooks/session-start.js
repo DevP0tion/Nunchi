@@ -4344,8 +4344,8 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
     },
     endSession: async (sessionId) => void await ws("ws:session:end", { sessionId }),
     setSessionTopic: async (sessionId, topicId) => {
-      const { rev, topic } = await ws("ws:session:set", { sessionId, topicId });
-      return { rev, topic };
+      const { rev, topic, topics } = await ws("ws:session:set", { sessionId, topicId });
+      return { rev, topic, topics };
     },
     setSessionTopics: async (sessionId, p) => {
       await requireTopicTags();
@@ -4409,95 +4409,10 @@ import { join as join5 } from "path";
 // hooks/topic.ts
 init_config();
 
-// memory/paths.ts
-import { isAbsolute as isAbsolute2, resolve } from "path";
-function norm(projectDir, p) {
-  const slashed = p.replace(/\\/g, "/");
-  const abs = isAbsolute2(slashed) ? resolve(slashed) : resolve(projectDir, slashed);
-  const out = abs.replace(/\\/g, "/");
-  return process.platform === "win32" ? out.toLowerCase() : out;
-}
-function inWorkspace(projectDir, folders, filePath) {
-  if (!folders.length)
-    return true;
-  const file = norm(projectDir, filePath);
-  return folders.some((f) => {
-    const folder = norm(projectDir, f);
-    return file === folder || file.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
-  });
-}
-
-// hooks/topic.ts
-var CORE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 '\uBC8C\uC8FC\uB294 \uAC83'\xB7'\uAD8C\uC7A5(\uBC29\uBC95)' \uC2E0\uB8B0\uB3C4 \uB192\uC74C(3+). \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
-var CORE_OUTSIDE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 \uC8FC\uC81C \uBC16, \uC804\uBB38\uC740 nunchi_list(ids)\uB85C \uC870\uD68C. \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
-var TOPIC_LIST_MAX = 20;
-var TOPIC_CLEARED = "[nunchi] \uD604\uC7AC \uC8FC\uC81C \uC5C6\uC74C \u2014 \uC774\uC804\uC5D0 \uC8FC\uC785\uB41C \uC8FC\uC81C \uBE14\uB85D\uC740 \uBB34\uD6A8";
-function sessionIdLine(sid) {
-  return `[nunchi] \uC774 \uC138\uC158 id: ${sid} \u2014 nunchi_topic\xB7nunchi_record\xB7nunchi_update\xB7nunchi_search \uD638\uCD9C \uC2DC session_id\uB85C \uB118\uAE34\uB2E4`;
-}
-function formatTopicList(topics, max = TOPIC_LIST_MAX) {
-  const lines = [];
-  if (topics.length) {
-    lines.push("[nunchi] \uC8FC\uC81C \uBAA9\uB85D:");
-    const shown = topics.slice(0, max);
-    for (const t of shown)
-      lines.push(t.description ? `- ${t.name} \u2014 ${t.description}` : `- ${t.name}`);
-    if (topics.length > shown.length)
-      lines.push(`- \uC678 ${topics.length - shown.length}\uAC1C \u2014 \uC804\uCCB4\uB294 nunchi_topic(list)`);
-  }
-  lines.push("[nunchi] \uC791\uC5C5\uC744 \uC2DC\uC791\uD560 \uB54C \uB9DE\uB294 \uC8FC\uC81C\uAC00 \uC788\uC73C\uBA74 nunchi_topic(set)\uC73C\uB85C \uC124\uC815\uD55C\uB2E4. \uC0AC\uC6A9\uC790\uAC00 \uC8FC\uC81C \uBCC0\uACBD\uC744 \uC694\uCCAD\uD558\uBA74(`/nunchi:topic`, \uC790\uC5F0\uC5B4) \uB530\uB978\uB2E4. \uC791\uC5C5\uACF5\uAC04 \uBC16 \uD30C\uC77C\uC744 \uACE0\uCCD0\uC57C \uD558\uBA74 \uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC54C\uB9B0\uB2E4.");
-  return lines.join(`
-`);
-}
-function formatTopicBlock(t, changed = false, maxAreas = Infinity) {
-  const lines = [];
-  if (changed)
-    lines.push("[nunchi] \uC8FC\uC81C \uC815\uBCF4\uAC00 \uAC31\uC2E0\uB428");
-  lines.push(`[nunchi] \uD604\uC7AC \uC8FC\uC81C: ${t.name}${t.description ? ` \u2014 ${t.description}` : ""}`);
-  lines.push(t.folders.length ? `\uC791\uC5C5\uACF5\uAC04: ${t.folders.join(", ")} \u2014 \uC774 \uD3F4\uB354\uB4E4 \uC548\uC5D0\uC11C \uC791\uC5C5\uD55C\uB2E4` : "\uC791\uC5C5\uACF5\uAC04: (\uC9C0\uC815 \uC5C6\uC74C)");
-  if (t.areas.length) {
-    lines.push("\uC8FC\uC81C \uD575\uC2EC \uC601\uC5ED(\uC8FC\uC81C \uC2E0\uB8B0\uB3C4 3+, \uC804\uBB38\uC740 nunchi_list(ids)\uB85C \uC870\uD68C):");
-    const shown = t.areas.slice(0, maxAreas);
-    for (const a of shown)
-      lines.push(`- #${a.id} ${a.area}`);
-    if (t.areas.length > shown.length)
-      lines.push(`- \uC678 ${t.areas.length - shown.length}\uAC1C`);
-  }
-  return lines.join(`
-`);
-}
-function fitTopicBlock(t, budget) {
-  let n = t.areas.length;
-  let block = formatTopicBlock(t, false, n);
-  while (n > 0 && block.length > budget)
-    block = formatTopicBlock(t, false, --n);
-  return block;
-}
-function formatCoreBlock(core, memberIds) {
-  if (!core.length)
-    return "";
-  if (memberIds === null)
-    return `${CORE_HEADING}
-${formatMemoryEntries(core)}`;
-  const ids = new Set(memberIds);
-  const inside = core.filter((r) => ids.has(r.id));
-  const outside = core.filter((r) => !ids.has(r.id));
-  const blocks = [];
-  if (inside.length)
-    blocks.push(`${CORE_HEADING}
-${formatMemoryEntries(inside)}`);
-  if (outside.length)
-    blocks.push(`${CORE_OUTSIDE_HEADING}
-${outside.map((r) => `- #${r.id} \xB7 ${r.area}`).join(`
-`)}`);
-  return blocks.join(`
-
-`);
-}
-
 // memory/session-state.ts
 import { mkdirSync, readFileSync as readFileSync2, readdirSync, renameSync, rmSync, writeFileSync } from "fs";
 import { dirname, join as join2 } from "path";
+var TOPIC_AREA_MAX = 30;
 function sessionsDir(docDir) {
   return join2(docDir, "sessions");
 }
@@ -4579,6 +4494,161 @@ function removeSessionFiles(docDir, sid) {
       rmSync(join2(dir, n), { force: true });
 }
 
+// memory/paths.ts
+import { isAbsolute as isAbsolute2, resolve } from "path";
+function norm(projectDir, p) {
+  const slashed = p.replace(/\\/g, "/");
+  const abs = isAbsolute2(slashed) ? resolve(slashed) : resolve(projectDir, slashed);
+  const out = abs.replace(/\\/g, "/");
+  return process.platform === "win32" ? out.toLowerCase() : out;
+}
+function inWorkspace(projectDir, folders, filePath) {
+  if (!folders.length)
+    return true;
+  const file = norm(projectDir, filePath);
+  return folders.some((f) => {
+    const folder = norm(projectDir, f);
+    return file === folder || file.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
+  });
+}
+
+// hooks/topic.ts
+var CORE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 '\uBC8C\uC8FC\uB294 \uAC83'\xB7'\uAD8C\uC7A5(\uBC29\uBC95)' \uC2E0\uB8B0\uB3C4 \uB192\uC74C(3+). \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
+var CORE_OUTSIDE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 \uC8FC\uC81C \uBC16, \uC804\uBB38\uC740 nunchi_list(ids)\uB85C \uC870\uD68C. \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
+var TOPIC_LIST_MAX = 20;
+var TOPIC_CLEARED = "[nunchi] \uD604\uC7AC \uC8FC\uC81C \uC5C6\uC74C \u2014 \uC774\uC804\uC5D0 \uC8FC\uC785\uB41C \uC8FC\uC81C \uBE14\uB85D\uC740 \uBB34\uD6A8";
+var RECOMMEND_OFF = "[nunchi] \uAD8C\uC7A5 \uC9C8\uBB38 \uAEBC\uC9D0 \u2014 \uC8FC\uC81C\uAC00 \uBC14\uB00C\uC5B4\uB3C4 \uB2E4\uC2DC \uBB3B\uC9C0 \uC54A\uB294\uB2E4";
+var UNATTENDED = "\uC0AC\uC6A9\uC790\uAC00 \uC9C0\uCF1C\uBCF4\uC9C0 \uC54A\uB294 \uC2E4\uD589\uC774\uBA74 ask\uB97C \uBD80\uB974\uC9C0 \uC54A\uACE0 1\uBC88 \uAE30\uC874 \uC8FC\uC81C\uB97C nunchi_topic(set)\uC73C\uB85C \uC801\uC6A9\uD55C \uB4A4 \uBCF4\uACE0\uC5D0 \uC801\uB294\uB2E4. \uAE30\uC874 \uD6C4\uBCF4\uAC00 \uC5C6\uC73C\uBA74 \uC8FC\uC81C \uC5C6\uC774 \uC9C4\uD589\uD55C\uB2E4.";
+function sessionIdLine(sid) {
+  return `[nunchi] \uC774 \uC138\uC158 id: ${sid} \u2014 nunchi_topic\xB7nunchi_record\xB7nunchi_update\xB7nunchi_search \uD638\uCD9C \uC2DC session_id\uB85C \uB118\uAE34\uB2E4`;
+}
+function formatTopicList(topics, max = TOPIC_LIST_MAX) {
+  const lines = [];
+  if (topics.length) {
+    lines.push("[nunchi] \uC8FC\uC81C \uBAA9\uB85D:");
+    const shown = topics.slice(0, max);
+    for (const t of shown)
+      lines.push(t.description ? `- ${t.name} \u2014 ${t.description}` : `- ${t.name}`);
+    if (topics.length > shown.length)
+      lines.push(`- \uC678 ${topics.length - shown.length}\uAC1C \u2014 \uC804\uCCB4\uB294 nunchi_topic(list)`);
+  }
+  lines.push("[nunchi] \uC8FC\uC81C\uB294 \uAD8C\uC7A5 \uBE14\uB85D\uC774 \uB098\uC624\uBA74 nunchi_topic(ask)\uB85C \uC0AC\uC6A9\uC790\uC5D0\uAC8C \uBB3C\uC5B4 \uC801\uC6A9\uD55C\uB2E4. \uC791\uC5C5 \uC8FC\uC81C\uAC00 \uD06C\uAC8C \uBC14\uB00C\uBA74 nunchi_topic(list)\uC5D0\uC11C \uD6C4\uBCF4\uB97C \uACE8\uB77C \uAC19\uC740 \uBC29\uC2DD\uC73C\uB85C \uB2E4\uC2DC \uBB3B\uB294\uB2E4. \uC0AC\uC6A9\uC790\uAC00 \uACE0\uB974\uAC70\uB098 \uC694\uCCAD\uD558\uC9C0 \uC54A\uC740 \uC8FC\uC81C\uB294 \uC2A4\uC2A4\uB85C \uC801\uC6A9\uD558\uC9C0 \uC54A\uB294\uB2E4(\uC0AC\uC6A9\uC790\uAC00 \uC9C0\uCF1C\uBCF4\uC9C0 \uC54A\uB294 \uC2E4\uD589\uC5D0\uC11C \uAD8C\uC7A5 1\uBC88\uC744 \uC801\uC6A9\uD558\uB294 \uAC83\uC740 \uC608\uC678). \uC0AC\uC6A9\uC790\uAC00 \uC8FC\uC81C \uBCC0\uACBD\uC744 \uC694\uCCAD\uD558\uBA74(`/nunchi:topic`, \uC790\uC5F0\uC5B4) nunchi_topic(set)\uC73C\uB85C \uB530\uB978\uB2E4. \uAE30\uB85D\uD560 \uB54C \uB9DE\uB294 \uC8FC\uC81C\uB97C nunchi_record\uC758 topics\uB85C \uD0DC\uADF8\uD55C\uB2E4.");
+  return lines.join(`
+`);
+}
+function formatRecommendBlock(sid, topics) {
+  const n = topics.length;
+  const lines = n ? [
+    `[nunchi] \uAD8C\uC7A5 \uC8FC\uC81C (\uAE30\uC874 ${n}\uAC1C):`,
+    ...topics.map((t, i) => `${i + 1}. ${t.name}${t.description ? ` \u2014 ${t.description}` : ""} (\uADFC\uAC70: ${t.reasons.join(", ")})`)
+  ] : ["[nunchi] \uAD8C\uC7A5 \uC8FC\uC81C: \uB9DE\uB294 \uAE30\uC874 \uC8FC\uC81C\uAC00 \uC5C6\uB2E4"];
+  const args = [`session_id: "${sid}"`, ...n ? ["names: [\uC704 \uC8FC\uC81C \uC774\uB984]"] : [], ...n < 3 ? ["proposals: [{name, description}]"] : []];
+  lines.push(`\uC791\uC5C5\uC744 \uC2DC\uC791\uD558\uAE30 \uC804\uC5D0 nunchi_topic(action: "ask", ${args.join(", ")})\uB97C \uD638\uCD9C\uD55C\uB2E4.${n < 3 ? "" : " proposals \uC5C6\uC774 \uD638\uCD9C\uD55C\uB2E4."}`);
+  if (n < 3)
+    lines.push(`proposals\uC5D0\uB294 \uC774 \uC694\uCCAD\uC5D0 \uB9DE\uB294 \uC0C8 \uC8FC\uC81C\uB97C ${["1\u20133", "1\u20132", "1"][n]}\uAC1C \uB123\uB294\uB2E4(\uAE30\uC874 \uC8FC\uC81C\uC640 \uACB9\uCE58\uC9C0 \uC54A\uAC8C).`);
+  lines.push("\uB3C4\uAD6C\uAC00 \uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC9C1\uC811 \uBB3B\uACE0 \uACE0\uB978 \uC8FC\uC81C\uB97C \uC801\uC6A9\uD55C\uB2E4. \uADF8 \uB4A4\uC758 \uCC98\uB9AC\uB294 \uB3C4\uAD6C \uC751\uB2F5\uC744 \uB530\uB978\uB2E4.", UNATTENDED, "\uC774\uD6C4 \uC791\uC5C5 \uC8FC\uC81C\uAC00 \uD06C\uAC8C \uBC14\uB00C\uBA74 nunchi_topic(list)\uC5D0\uC11C \uD6C4\uBCF4\uB97C \uACE8\uB77C \uAC19\uC740 \uBC29\uC2DD\uC73C\uB85C \uB2E4\uC2DC \uD638\uCD9C\uD55C\uB2E4.");
+  return lines.join(`
+`);
+}
+var CHANGED_LINE = "[nunchi] \uC8FC\uC81C \uC815\uBCF4\uAC00 \uAC31\uC2E0\uB428";
+var AREA_HEADING = "\uC8FC\uC81C \uD575\uC2EC \uC601\uC5ED(\uC8FC\uC81C \uC2E0\uB8B0\uB3C4\uC21C, \uC804\uBB38\uC740 nunchi_list(ids)\uB85C \uC870\uD68C):";
+var MULTI_HEADING = "[nunchi] \uC801\uC6A9 \uC911\uC778 \uC8FC\uC81C (\uB113\uC740 \uAC83 \u2192 \uC881\uC740 \uAC83. \uADDC\uCE59\uC774 \uCDA9\uB3CC\uD558\uBA74 \uC881\uC740 \uC8FC\uC81C\uB97C \uB530\uB978\uB2E4):";
+var nameOf = (t) => `${t.name}${t.isDefault ? " (\uAE30\uBCF8)" : ""}`;
+function formatTopicBlock(t, changed = false, maxAreas = Infinity) {
+  const lines = [];
+  if (changed)
+    lines.push(CHANGED_LINE);
+  lines.push(`[nunchi] \uD604\uC7AC \uC8FC\uC81C: ${nameOf(t)}${t.description ? ` \u2014 ${t.description}` : ""}`);
+  if (t.folders.length)
+    lines.push(`\uCC38\uC870 \uD3F4\uB354: ${t.folders.join(", ")}`);
+  if (t.areas.length) {
+    lines.push(AREA_HEADING);
+    const shown = t.areas.slice(0, maxAreas);
+    for (const a of shown)
+      lines.push(`- #${a.id} ${a.area}`);
+    if (t.areas.length > shown.length)
+      lines.push(`- \uC678 ${t.areas.length - shown.length}\uAC1C`);
+  }
+  return lines.join(`
+`);
+}
+function fitTopicBlock(t, budget, changed = false) {
+  let n = t.areas.length;
+  let block = formatTopicBlock(t, changed, n);
+  while (n > 0 && block.length > budget)
+    block = formatTopicBlock(t, changed, --n);
+  return block;
+}
+function formatTopicsBlock(topics, changed = false, budget = Infinity) {
+  if (!topics.length)
+    return TOPIC_CLEARED;
+  if (topics.length === 1 && topics[0].parentId == null)
+    return fitTopicBlock(topics[0], budget, changed);
+  const ids = new Set(topics.map((t) => t.id));
+  const tree = [];
+  const visit = (pid) => topics.filter((t) => (t.parentId != null && ids.has(t.parentId) ? t.parentId : null) === pid).forEach((t) => {
+    tree.push(t);
+    visit(t.id);
+  });
+  visit(null);
+  const seen = new Set;
+  const areas = [];
+  for (const t of [...topics].sort((a, b) => (b.depth ?? 1) - (a.depth ?? 1)))
+    for (const a of t.areas)
+      if (!seen.has(a.id)) {
+        seen.add(a.id);
+        areas.push(`- #${a.id} ${a.area} (${t.name})`);
+      }
+  const broad = topics.map((t) => t.id);
+  const render = (n, noDesc, noFolders) => {
+    const cut = (k) => new Set(broad.slice(0, k));
+    const [d, f] = [cut(noDesc), cut(noFolders)];
+    const lines = changed ? [CHANGED_LINE, MULTI_HEADING] : [MULTI_HEADING];
+    for (const t of tree) {
+      const desc = t.description && !d.has(t.id) ? ` \u2014 ${t.description}` : "";
+      const folders = t.folders.length && !f.has(t.id) ? ` \xB7 \uCC38\uC870 \uD3F4\uB354: ${t.folders.join(", ")}` : "";
+      lines.push(`${"  ".repeat(Math.max(0, (t.depth ?? 1) - 1))}- ${nameOf(t)}${desc}${folders}`);
+    }
+    if (areas.length) {
+      lines.push(AREA_HEADING, ...areas.slice(0, n));
+      if (areas.length > n)
+        lines.push(`- \uC678 ${areas.length - n}\uAC1C`);
+    }
+    return lines.join(`
+`);
+  };
+  let [n, d, f] = [Math.min(areas.length, TOPIC_AREA_MAX), 0, 0];
+  let block = render(n, d, f);
+  while (block.length > budget && n > 0)
+    block = render(--n, d, f);
+  while (block.length > budget && d < broad.length)
+    block = render(n, ++d, f);
+  while (block.length > budget && f < broad.length)
+    block = render(n, d, ++f);
+  return block;
+}
+function formatCoreBlock(core, memberIds) {
+  if (!core.length)
+    return "";
+  if (memberIds === null)
+    return `${CORE_HEADING}
+${formatMemoryEntries(core)}`;
+  const ids = new Set(memberIds);
+  const inside = core.filter((r) => ids.has(r.id));
+  const outside = core.filter((r) => !ids.has(r.id));
+  const blocks = [];
+  if (inside.length)
+    blocks.push(`${CORE_HEADING}
+${formatMemoryEntries(inside)}`);
+  if (outside.length)
+    blocks.push(`${CORE_OUTSIDE_HEADING}
+${outside.map((r) => `- #${r.id} \xB7 ${r.area}`).join(`
+`)}`);
+  return blocks.join(`
+
+`);
+}
+
 // hooks/session-start.ts
 var projectDir = hookProjectDir();
 var input = await readStdinJson();
@@ -4595,7 +4665,9 @@ try {
 } catch {}
 var core = [];
 var note = null;
-var topic = null;
+var active = [];
+var applied = false;
+var recommendOff = false;
 var memberIds = [];
 var rev = 0;
 var stateOk = false;
@@ -4612,7 +4684,11 @@ try {
         mem.topics()
       ]);
       if (st.status === "fulfilled") {
-        ({ topic, memberIds, rev } = st.value);
+        const { topic, topics } = st.value;
+        ({ memberIds, rev } = st.value);
+        active = topics ?? (topic ? [topic] : []);
+        applied = topics ? topics.some((t) => t.applied) : Boolean(topic);
+        recommendOff = st.value.recommendOff === true;
         stateOk = true;
       }
       if (tl.status === "fulfilled")
@@ -4640,13 +4716,15 @@ if (sid) {
     head.push(TOPIC_CLEARED);
   else if (input.source === "resume" || input.source === "compact") {
     try {
-      if (topic) {
+      if (recommendOff)
+        head.push(RECOMMEND_OFF);
+      if (active.length) {
         const tail = topicList ? formatTopicList(topicList, 0).length + 1 : 0;
-        head.push(fitTopicBlock(topic, TOPIC_BUDGET - head.join(`
+        head.push(formatTopicsBlock(active, false, TOPIC_BUDGET - head.join(`
 `).length - 1 - tail));
       } else if (stateOk)
         head.push(TOPIC_CLEARED);
-      if (topic || stateOk)
+      if (stateOk)
         writeDelivered(docDir, sid, null, rev);
     } catch {}
   }
@@ -4660,7 +4738,7 @@ if (sid) {
   lines.push(extra);
 }
 if (core.length) {
-  lines.push("", formatCoreBlock(core, topic ? memberIds : null).slice(0, Math.max(0, 8000 - extra.length)));
+  lines.push("", formatCoreBlock(core, applied ? memberIds : null).slice(0, Math.max(0, 8000 - extra.length)));
 }
 if (note)
   lines.push("", note);

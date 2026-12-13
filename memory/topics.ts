@@ -6,12 +6,11 @@ import type { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { inWorkspace } from "./paths.ts";
+import { TOPIC_AREA_MAX } from "./session-state.ts";
 import { isCore, type MemoryEntry } from "./store.ts";
 import { similarNames, stem, words } from "./tokens.ts";
 
 export const SESSION_TTL_HOURS = 24;
-/** 주제 핵심 영역 상한: 태그된 기억(observe·코어 제외)을 주제 신뢰도순으로 최대 30개 */
-export const TOPIC_AREA_MAX = 30;
 /** 주제 계층 깊이 상한 (최상위 = 1단계) */
 export const TOPIC_DEPTH_MAX = 5;
 // 권장 주제 점수 — 이름 어절 일치(한 번), 설명 어절 일치(한 번), 관련 기억 태그(건당), 작업 디렉터리가 참조 폴더 안

@@ -628,7 +628,8 @@ test("nunchi_topic: set names·add, clear name, recommend", async () => {
     await mem.registerSession({ sessionId: "s1" });
     const applied = async () => (await mem.sessionState("s1")).topics!.filter((t) => t.applied).map((t) => t.name);
     const set = await call("nunchi_topic", { action: "set", session_id: "s1", names: ["A", "B"] });
-    expect(text(set)).toContain("현재 주제: B"); // Task 14 전에는 대표 주제 하나로 보인다
+    expect(text(set)).toContain("적용 중인 주제 (넓은 것 → 좁은 것"); // 여러 주제 형식
+    expect(text(set)).toContain("- A\n- B");
     expect(await applied()).toEqual(["A", "B"]);
     expect(readDelivered(resolveDocDir(dir, loadConfig(dir)), "s1")).toBe((await mem.sessionState("s1")).rev);
     await call("nunchi_topic", { action: "set", session_id: "s1", name: "C", add: true });
@@ -651,6 +652,26 @@ test("nunchi_topic: set names·add, clear name, recommend", async () => {
     expect(text(await call("nunchi_topic", { action: "clear", session_id: "s1", recommend: false }))).toContain("현재 주제 없음");
     expect(await applied()).toEqual([]);
     expect(await mem.sessionState("s1")).toMatchObject({ recommendOff: true });
+  });
+}, 30000);
+
+test("set·clear 응답은 활성 주제 전체를 보인다 (하위 주제 하나로 교체·기본 주제가 있는 전부 해제)", async () => {
+  await withMcp(async ({ dir, mem, call, text }) => {
+    await mem.registerSession({ sessionId: "s1" });
+    await call("nunchi_topic", { action: "create", name: "상위" });
+    await call("nunchi_topic", { action: "create", name: "하위", parent: "상위", session_id: "s1" });
+    // 주제 하나로 교체(구버전 서버도 받는 기존 호출)도 상속으로 활성인 상위를 함께 보인다
+    expect(text(await call("nunchi_topic", { action: "set", session_id: "s1", name: "하위" }))).toContain("- 상위\n  - 하위");
+    const raw = ioc(`http://127.0.0.1:${resolveMemoryPort(dir)}`, { reconnection: false });
+    try {
+      await raw.timeout(5000).emitWithAck("ws:topic:update", { id: (await mem.topicByName("상위"))!.id, isDefault: true });
+    } finally {
+      raw.close();
+    }
+    // 기본 주제는 clear로 빠지지 않는다 — 해제 뒤에도 기본 주제 블록이 남는다
+    const clr = text(await call("nunchi_topic", { action: "clear", session_id: "s1" }));
+    expect(clr).toContain("현재 주제: 상위 (기본)");
+    expect(clr).not.toContain("현재 주제 없음");
   });
 }, 30000);
 
@@ -696,7 +717,7 @@ test("ask: 수락 — 기존 주제 적용·새 주제 생성과 적용·묻지 
     expect([props.t1.title, props.t2.title, props.t3.title]).toEqual(["A", "B", "새 주제: 새 주제"]); // 기존 주제가 먼저
     expect(props.t1).toEqual({ type: "boolean", title: "A", description: "가 설명", default: false });
     expect(props.off.type).toBe("boolean");
-    expect(text(r)).toContain("현재 주제: 새 주제");
+    expect(text(r)).toContain("- A — 가 설명\n- 새 주제 — 새 설명"); // 적용한 주제 전부
     expect(await appliedOf(mem)).toEqual(["A", "새 주제"]);
     expect((await mem.sessionState("s1")).recommendOff).toBe(true);
     expect((await mem.topics()).find((t) => t.name === "새 주제")?.description).toBe("새 설명");

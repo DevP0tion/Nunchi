@@ -86,6 +86,34 @@ test("rev 불변: 같은 활성 집합", async () => {
   });
 }, 30000);
 
+test("rev 불변: 상속으로 활성인 상위를 직접 적용", async () => {
+  await withServer(async ({ mem, raw, docDir }) => {
+    const a = (await raw.call("ws:topic:create", { name: "A" })).id;
+    const b = (await raw.call("ws:topic:create", { name: "B", parentId: a })).id;
+    await mem.registerSession({ sessionId: "s1" });
+    expect(await raw.call("ws:session:set", { sessionId: "s1", topicIds: [b] })).toMatchObject({ rev: 1 });
+    // A는 이미 상속으로 활성 — 주입 내용이 같으니 rev는 그대로, 파일의 applied만 고친다
+    expect(await raw.call("ws:session:set", { sessionId: "s1", topicIds: [a], add: true })).toMatchObject({ rev: 1 });
+    expect(readSessionState(docDir, "s1")).toMatchObject({
+      rev: 1, topic: { id: b }, topics: [{ id: a, applied: true }, { id: b, applied: true }],
+    });
+  });
+}, 30000);
+
+test("rev 불변: 기본 주제만 활성인 세션이 그 기본 주제를 직접 적용", async () => {
+  await withServer(async ({ mem, raw, docDir }) => {
+    const d = await mem.createTopic({ name: "기본" });
+    await mem.registerSession({ sessionId: "s1" });
+    await raw.call("ws:topic:update", { id: d, isDefault: true });
+    expect(readSessionState(docDir, "s1")).toMatchObject({ rev: 1, topics: [{ id: d, applied: false }] });
+    // 주제 블록이 그대로다 — 알림을 다시 내지 않는다(실패 기준 8). 코어 축소는 다음 SessionStart·SubagentStart가 반영한다
+    expect(await raw.call("ws:session:set", { sessionId: "s1", topicIds: [d] })).toMatchObject({ rev: 1, topic: { id: d } });
+    expect(readSessionState(docDir, "s1")).toMatchObject({ rev: 1, topics: [{ id: d, applied: true, isDefault: true }] });
+    expect(await raw.call("ws:session:set", { sessionId: "s1", topicId: null })).toMatchObject({ rev: 1, topic: null });
+    expect(readSessionState(docDir, "s1")).toMatchObject({ rev: 1, topics: [{ id: d, applied: false }] });
+  });
+}, 30000);
+
 test("상태 파일: topics 배열과 대표 topic", async () => {
   await withServer(async ({ mem, raw, docDir }) => {
     const m = await mem.add(env("규칙"));

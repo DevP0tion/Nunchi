@@ -327,8 +327,8 @@ export async function connectMemory(
     },
     endSession: async (sessionId) => void (await ws("ws:session:end", { sessionId })),
     setSessionTopic: async (sessionId, topicId) => {
-      const { rev, topic } = await ws("ws:session:set", { sessionId, topicId });
-      return { rev, topic };
+      const { rev, topic, topics } = await ws("ws:session:set", { sessionId, topicId });
+      return { rev, topic, topics };
     },
     setSessionTopics: async (sessionId, p) => {
       await requireTopicTags(); // 0.14.0 서버는 topicIds를 모른 채 주제를 전부 해제한다

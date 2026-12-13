@@ -13,7 +13,9 @@ import {
   isPonytailEnabled,
   readStdinJson,
 } from "./config.ts";
-import { TOPIC_CLEARED, TOPIC_LIST_MAX, fitTopicBlock, formatCoreBlock, formatTopicList, sessionIdLine } from "./topic.ts";
+import {
+  RECOMMEND_OFF, TOPIC_CLEARED, TOPIC_LIST_MAX, formatCoreBlock, formatTopicList, formatTopicsBlock, sessionIdLine,
+} from "./topic.ts";
 import { clearInjected, writeDelivered } from "../memory/session-state.ts";
 
 const projectDir = hookProjectDir();
@@ -37,7 +39,10 @@ try {
 let core: import("./config.ts").MemoryEntryLite[] = [];
 let note: string | null = null;
 // 워크스페이스 탭: ws:* 호출은 각자 try — 구버전 서버·타임아웃이어도 코어 주입은 나간다
-let topic: import("../memory/session-state.ts").TopicState | null = null;
+// 활성 주제 — 구버전 서버의 응답에는 topics가 없어 대표 주제 하나로 대신한다
+let active: import("../memory/session-state.ts").TopicState[] = [];
+let applied = false; // 적용 주제가 있을 때만 주제 밖 코어를 줄인다 — 기본 주제만으로는 줄이지 않는다(스펙 4.7)
+let recommendOff = false;
 let memberIds: number[] = [];
 let rev = 0;
 let stateOk = false; // 주제 조회 성공 여부 — 실패(구버전 서버)면 resume 무효화 줄도 내지 않는다
@@ -56,7 +61,11 @@ try {
         mem.topics(),
       ]);
       if (st.status === "fulfilled") {
-        ({ topic, memberIds, rev } = st.value);
+        const { topic, topics } = st.value;
+        ({ memberIds, rev } = st.value);
+        active = topics ?? (topic ? [topic] : []);
+        applied = topics ? topics.some((t) => t.applied) : Boolean(topic);
+        recommendOff = st.value.recommendOff === true;
         stateOk = true;
       }
       if (tl.status === "fulfilled") topicList = tl.value;
@@ -85,14 +94,15 @@ if (sid) {
   if (input.source === "fork") head.push(TOPIC_CLEARED); // fork는 부모 주제를 이어받지 않는다
   else if (input.source === "resume" || input.source === "compact") {
     try {
-      if (topic) {
+      if (recommendOff) head.push(RECOMMEND_OFF); // 압축 뒤에도 권장을 끈 것을 알 수 있게
+      if (active.length) {
         // 영역 줄을 먼저 줄인다 — 목록 0개일 때의 꼬리(외 N개·규약 줄)가 들어갈 자리를 남긴다
         const tail = topicList ? formatTopicList(topicList, 0).length + 1 : 0;
-        head.push(fitTopicBlock(topic, TOPIC_BUDGET - head.join("\n").length - 1 - tail));
+        head.push(formatTopicsBlock(active, false, TOPIC_BUDGET - head.join("\n").length - 1 - tail));
       }
       // resume: SessionEnd가 정상 종료 시 세션을 지우므로 옛 transcript의 주제 블록은 무효다. compact: 요약에 옛 주제가 남을 수 있다
       else if (stateOk) head.push(TOPIC_CLEARED);
-      if (topic || stateOk) writeDelivered(docDir, sid, null, rev); // 첫 메시지 재주입 방지
+      if (stateOk) writeDelivered(docDir, sid, null, rev); // 첫 메시지 재주입 방지
     } catch { /* 렌더링·기록 실패 — 첫 메시지 훅이 다시 알린다 */ }
   }
   // 주제 목록은 남는 예산에 들어가는 만큼만 (규약 줄은 formatTopicList가 항상 마지막에 붙인다)
@@ -104,7 +114,7 @@ if (sid) {
 }
 if (core.length) {
   // ponytail: 하드 슬라이스 — 코어가 예산을 넘는 비정상 상황에서만 잘리며, 규약·ponytail 줄이 항상 살아남는 것이 우선
-  lines.push("", formatCoreBlock(core, topic ? memberIds : null).slice(0, Math.max(0, 8000 - extra.length)));
+  lines.push("", formatCoreBlock(core, applied ? memberIds : null).slice(0, Math.max(0, 8000 - extra.length)));
 }
 if (note) lines.push("", note);
 lines.push(

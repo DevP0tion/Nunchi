@@ -809,35 +809,44 @@ test(
   30000
 );
 
-// ── 워크스페이스 탭: Pre/PostToolUse·SessionEnd 훅 ──
 test(
-  "pre-tool-use: 작업공간 밖 Edit만 경고, 안·주제 없음은 무출력",
+  "0.14.0 서버(ws:session에 topics 없음): 검색에 세션 id가 아니라 대표 주제 id를 넘긴다",
   async () => {
-    const { dir, mem } = await seeded();
+    const dir = mkdtempSync(join(tmpdir(), "nunchi-hook-014-"));
+    const port = await assignFreePort(dir);
+    const searches: Record<string, unknown>[] = [];
+    const topic = { id: 3, name: "옛 주제", description: "", folders: [], areas: [] };
+    const srv = new Server();
+    srv.on("connection", (sock) =>
+      sock.onAny((ev: string, ...args: unknown[]) => {
+        const ack = args[args.length - 1] as (r: object) => void;
+        if (ev === "mem:info") ack({ ok: true, projectDir: dir });
+        else if (ev === "ws:session:register") ack({ ok: true, created: false });
+        else if (ev === "ws:session") ack({ ok: true, rev: 1, topic, memberIds: [] });
+        else if (ev === "mem:search") {
+          searches.push(args[0] as Record<string, unknown>);
+          ack({ ok: true, rows: [] });
+        }
+      })
+    );
+    srv.listen(port);
     try {
-      mkdirSync(join(dir, "src"), { recursive: true }); // 디스크에 없는 폴더는 첫 저장이 거부된다
-      const t = await mem.createTopic({ name: "탭 개발", folders: ["src/"] });
-      const edit = (file: string, sid = "s1", tool: Record<string, unknown> = { file_path: file }) =>
-        runHook("pre-tool-use.ts", dir, { session_id: sid, tool_name: "Edit", tool_input: tool });
-      expect(await edit(join(dir, "docs", "a.md"))).toBe(""); // 주제 없음
-      await setTopic(mem, "s1", t);
-      const out = JSON.parse(await edit(join(dir, "docs", "a.md")));
-      expect(out.hookSpecificOutput.hookEventName).toBe("PreToolUse");
-      expect(out.hookSpecificOutput.permissionDecision).toBeUndefined();
-      expect(out.hookSpecificOutput.additionalContext).toContain("작업공간 밖");
-      expect(out.hookSpecificOutput.additionalContext).toContain("'탭 개발'");
-      expect(await edit(join(dir, "src", "a.ts"))).toBe("");
-      // NotebookEdit는 notebook_path — file_path가 빈 문자열이어도 대체
-      expect(await edit("", "s1", { notebook_path: join(dir, "docs", "n.ipynb") })).toContain("작업공간 밖");
-      expect(await edit("", "s1", { file_path: "", notebook_path: join(dir, "docs", "n.ipynb") })).toContain("작업공간 밖");
+      const up = ctxOf(await runHook("user-prompt-submit.ts", dir, { session_id: "s1", prompt: "zebra 관련 질문" }));
+      expect(up).toContain("현재 주제: 옛 주제");
+      expect(searches.length).toBe(2);
+      for (const p of searches) {
+        expect(p.topicId).toBe(3);
+        expect(p.sessionId).toBeUndefined();
+      }
     } finally {
-      await mem.shutdown();
+      await srv.close();
       await rmProject(dir);
     }
   },
   30000
 );
 
+// ── 워크스페이스 탭: PostToolUse·SessionEnd 훅 ──
 test(
   "post-tool-use: rev 변경 시 1회 전달, 메인·서브에이전트 각각",
   async () => {
@@ -926,7 +935,6 @@ test(
       expect(await runHook("post-tool-use.ts", dir, { session_id: "s1" })).toBe("");
       writeFileSync(join(sessions, "s1.json"), JSON.stringify({ rev: 1, topic: { name: 5 } })); // 형식 불일치
       expect(await runHook("post-tool-use.ts", dir, { session_id: "s1" })).toBe("");
-      expect(await runHook("pre-tool-use.ts", dir, { session_id: "s1", tool_input: { file_path: "x" } })).toBe("");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -940,8 +948,6 @@ test(
     const dir = mkdtempSync(join(tmpdir(), "nunchi-hook-"));
     await assignFreePort(dir); // 다른 프로젝트 서버 포트와 겹치지 않게
     try {
-      const file = { tool_name: "Edit", tool_input: { file_path: join(dir, "x.ts") } };
-      expect(await runHook("pre-tool-use.ts", dir, file)).toBe("");
       expect(await runHook("post-tool-use.ts", dir, { tool_name: "Read" })).toBe("");
       expect(await runHook("session-end.ts", dir, { session_id: "s1" })).toBe("");
       expect(await runHook("session-end.ts", dir, {})).toBe("");
@@ -977,11 +983,200 @@ test(
 
 test("build ENTRIES에 신규 훅 포함, hooks.json 등록", async () => {
   const { ENTRIES } = await import("../build.ts");
-  for (const f of ["pre-tool-use", "post-tool-use", "session-end"]) expect(ENTRIES).toContain(`hooks/${f}.ts`);
+  for (const f of ["post-tool-use", "session-end"]) expect(ENTRIES).toContain(`hooks/${f}.ts`);
   const hooks = JSON.parse(await Bun.file(new URL("../hooks/hooks.json", import.meta.url)).text()).hooks;
-  expect(hooks.PreToolUse[0].matcher).toBe("Edit|Write|MultiEdit|NotebookEdit");
-  expect(hooks.PreToolUse[0].hooks[0].timeout).toBe(5);
+  expect(hooks.PreToolUse).toBeUndefined(); // 작업공간 밖 편집 경고 훅은 없앴다 (스펙 3절 (가))
   expect(hooks.PostToolUse[0].matcher).toBeUndefined();
   expect(hooks.PostToolUse[0].hooks[0].timeout).toBe(5);
   expect(hooks.SessionEnd[0].hooks[0].command).toContain("dist/hooks/session-end.js");
 });
+
+// ── 주제 계층: 권장 블록·여러 주제 렌더링·기본 주제 ──
+const UNATTENDED =
+  "사용자가 지켜보지 않는 실행이면 ask를 부르지 않고 1번 기존 주제를 nunchi_topic(set)으로 적용한 뒤 보고에 적는다. 기존 후보가 없으면 주제 없이 진행한다";
+
+test(
+  "user-prompt-submit: 첫 작업 요청에 권장 블록, 두 번째에는 없음",
+  async () => {
+    const { dir, mem } = await seeded();
+    try {
+      await mem.createTopic({ name: "대시보드", description: "화면" });
+      await mem.createTopic({ name: "릴리스" });
+      const run = (prompt: string) => runHook("user-prompt-submit.ts", dir, { session_id: "s1", prompt });
+      const first = ctxOf(await run("대시보드 화면 릴리스 — 일회성 스크립트에도 테스트가 필요할까?"));
+      expect(first).toContain("[nunchi] 권장 주제 (기존 2개):\n1. 대시보드 — 화면 (근거: 이름 일치, 설명 일치)\n2. 릴리스 (근거: 이름 일치)\n");
+      expect(first).toContain('nunchi_topic(action: "ask", session_id: "s1", names: [위 주제 이름], proposals: [{name, description}])');
+      expect(first).toContain("도구가 사용자에게 직접 묻고 고른 주제를 적용한다");
+      expect(first).toContain("이후 작업 주제가 크게 바뀌면 nunchi_topic(list)에서 후보를 골라 같은 방식으로 다시 호출한다");
+      // 권장 블록은 검색 결과 앞
+      expect(first.indexOf("권장 주제")).toBeLessThan(first.indexOf("일회성 스크립트 테스트 생략 가능"));
+      expect(ctxOf(await run("대시보드 화면과 릴리스를 다시 본다"))).not.toContain("권장 주제");
+    } finally {
+      await mem.shutdown();
+      await rmProject(dir);
+    }
+  },
+  30000
+);
+
+test(
+  "user-prompt-submit: 검색 생략 프롬프트는 첫 작업 요청으로 세지 않는다",
+  async () => {
+    const { dir, mem } = await seeded();
+    try {
+      await mem.createTopic({ name: "대시보드" });
+      const run = (prompt: string) => runHook("user-prompt-submit.ts", dir, { session_id: "s1", prompt });
+      expect(ctxOf(await run("네, 진행"))).not.toContain("권장 주제");
+      expect(ctxOf(await run("대시보드 버튼 색을 바꾼다"))).toContain("[nunchi] 권장 주제 (기존 1개):\n1. 대시보드 (근거: 이름 일치)");
+    } finally {
+      await mem.shutdown();
+      await rmProject(dir);
+    }
+  },
+  30000
+);
+
+test(
+  "user-prompt-submit: 기존 후보 수에 따른 proposals 줄",
+  async () => {
+    const { dir, mem } = await seeded();
+    try {
+      for (const name of ["대시보드", "릴리스", "배포"]) await mem.createTopic({ name });
+      const run = async (sid: string, prompt: string) => ctxOf(await runHook("user-prompt-submit.ts", dir, { session_id: sid, prompt }));
+      const three = await run("s3", "대시보드 릴리스 배포 점검");
+      expect(three).toContain("권장 주제 (기존 3개)");
+      expect(three).toContain('nunchi_topic(action: "ask", session_id: "s3", names: [위 주제 이름])를 호출한다. proposals 없이 호출한다');
+      const two = await run("s2", "대시보드 릴리스 점검");
+      expect(two).toContain("권장 주제 (기존 2개)");
+      expect(two).toContain("proposals에는 이 요청에 맞는 새 주제를 1개 넣는다(기존 주제와 겹치지 않게)");
+      expect(await run("s1", "배포 점검")).toContain("proposals에는 이 요청에 맞는 새 주제를 1–2개 넣는다(기존 주제와 겹치지 않게)");
+      const zero = await run("s0", "고양이 사진 정리");
+      expect(zero).toContain("[nunchi] 권장 주제: 맞는 기존 주제가 없다");
+      expect(zero).not.toContain("1. ");
+      expect(zero).toContain('nunchi_topic(action: "ask", session_id: "s0", proposals: [{name, description}])');
+      expect(zero).toContain("proposals에는 이 요청에 맞는 새 주제를 1–3개 넣는다(기존 주제와 겹치지 않게)");
+    } finally {
+      await mem.shutdown();
+      await rmProject(dir);
+    }
+  },
+  60000
+);
+
+test(
+  "user-prompt-submit: 권장 블록에 무인 실행 지시 줄이 있다",
+  async () => {
+    const { dir, mem } = await seeded();
+    try {
+      await mem.createTopic({ name: "대시보드" });
+      const run = async (sid: string, prompt: string) => ctxOf(await runHook("user-prompt-submit.ts", dir, { session_id: sid, prompt }));
+      expect(await run("s1", "대시보드 점검")).toContain(UNATTENDED);
+      expect(await run("s2", "고양이 사진 정리")).toContain(UNATTENDED); // 후보가 없어도 같은 지시
+    } finally {
+      await mem.shutdown();
+      await rmProject(dir);
+    }
+  },
+  30000
+);
+
+test(
+  "session-start: 권장을 끈 세션의 resume·compact 안내 줄",
+  async () => {
+    const { dir, mem } = await seeded();
+    try {
+      const OFF = "[nunchi] 권장 질문 꺼짐 — 주제가 바뀌어도 다시 묻지 않는다";
+      const run = async (source: string) => ctxOf(await runHook("session-start.ts", dir, { source, session_id: "s1" }));
+      await mem.registerSession({ sessionId: "s1" });
+      expect(await run("resume")).not.toContain(OFF);
+      await mem.setSessionTopics("s1", { recommendOff: true });
+      expect(await run("resume")).toContain(OFF);
+      expect(await run("compact")).toContain(OFF);
+      expect(await run("startup")).not.toContain(OFF);
+    } finally {
+      await mem.shutdown();
+      await rmProject(dir);
+    }
+  },
+  30000
+);
+
+test(
+  "subagent-start·post-tool-use: 여러 주제 렌더링",
+  async () => {
+    const { dir, mem } = await seeded(); // 코어 #1 (배포 게이트)
+    try {
+      const other = await mem.add({
+        section: "punish", area: "[린트: 규칙]", rule: "린트 경고를 무시하지 않는다", evidence: "2026-06-13 무시로 장애", confidence: 3,
+      });
+      const p = await mem.createTopic({ name: "상위 주제" });
+      const c = await mem.createTopic({ name: "하위 주제", parentId: p });
+      await mem.linkTopic(p, [1]);
+      await mem.registerSession({ sessionId: "s1" });
+      await mem.setSessionTopics("s1", { topicIds: [c] });
+      const sa = ctxOf(await runHook("subagent-start.ts", dir, { session_id: "s1", agent_id: "a1" }));
+      expect(sa).toContain("[nunchi] 적용 중인 주제 (넓은 것 → 좁은 것. 규칙이 충돌하면 좁은 주제를 따른다):\n- 상위 주제\n  - 하위 주제");
+      expect(sa).toContain("배포 게이트를 생략하지 않는다"); // 상위 주제의 태그도 활성 — 전문
+      expect(sa).toContain(`#${other} · [린트: 규칙]`); // 적용 주제가 있으니 주제 밖 코어는 줄인다
+      const post = ctxOf(await runHook("post-tool-use.ts", dir, { session_id: "s1", tool_name: "Read" }));
+      expect(post).toContain("[nunchi] 주제 정보가 갱신됨\n[nunchi] 적용 중인 주제");
+      expect(post).toContain("- 상위 주제\n  - 하위 주제");
+    } finally {
+      await mem.shutdown();
+      await rmProject(dir);
+    }
+  },
+  30000
+);
+
+test(
+  "post-tool-use: 구버전 서버가 쓴 상태 파일(topics 없음)은 대표 주제 하나로 보인다",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nunchi-hook-"));
+    try {
+      const sessions = join(docDirOf(dir), "sessions");
+      mkdirSync(sessions, { recursive: true });
+      const topic = { id: 3, name: "옛 주제", description: "구버전", folders: ["src"], areas: [{ id: 9, area: "[옛: 영역]" }] };
+      writeFileSync(join(sessions, "s1.json"), JSON.stringify({ rev: 1, topic }));
+      const ctx = ctxOf(await runHook("post-tool-use.ts", dir, { session_id: "s1", tool_name: "Read" }));
+      expect(ctx).toContain("[nunchi] 현재 주제: 옛 주제 — 구버전\n참조 폴더: src");
+      expect(ctx).toContain("- #9 [옛: 영역]");
+      expect(ctx).not.toContain("적용 중인 주제");
+      writeFileSync(join(sessions, "s1.json"), JSON.stringify({ rev: 2, topic: null }));
+      expect(ctxOf(await runHook("post-tool-use.ts", dir, { session_id: "s1", tool_name: "Read" }))).toContain("현재 주제 없음");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  30000
+);
+
+test(
+  "기본 주제만 활성인 세션: session-start(resume)·subagent-start가 주제 블록에 (기본)을 싣고 코어는 전문이다",
+  async () => {
+    const { dir, mem } = await seeded(); // 코어 #1 (배포 게이트)
+    try {
+      await mem.add({
+        section: "punish", area: "[린트: 규칙]", rule: "린트 경고를 무시하지 않는다", evidence: "2026-06-13 무시로 장애", confidence: 3,
+      });
+      const d = await mem.createTopic({ name: "기본 주제" });
+      await mem.linkTopic(d, [1]);
+      await wsCall(dir, "ws:topic:update", { id: d, isDefault: true });
+      await mem.registerSession({ sessionId: "s1" });
+      for (const ctx of [
+        ctxOf(await runHook("session-start.ts", dir, { source: "resume", session_id: "s1" })),
+        ctxOf(await runHook("subagent-start.ts", dir, { session_id: "s1", agent_id: "a1" })),
+      ]) {
+        expect(ctx).toContain("[nunchi] 현재 주제: 기본 주제 (기본)");
+        expect(ctx).not.toContain("현재 주제 없음");
+        expect(ctx).toContain("배포 게이트를 생략하지 않는다");
+        expect(ctx).toContain("린트 경고를 무시하지 않는다"); // 기본 주제만으로는 코어를 줄이지 않는다
+        expect(ctx).not.toContain("주제 밖");
+      }
+    } finally {
+      await mem.shutdown();
+      await rmProject(dir);
+    }
+  },
+  30000
+);

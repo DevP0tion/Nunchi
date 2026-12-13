@@ -4344,8 +4344,8 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
     },
     endSession: async (sessionId) => void await ws("ws:session:end", { sessionId }),
     setSessionTopic: async (sessionId, topicId) => {
-      const { rev, topic } = await ws("ws:session:set", { sessionId, topicId });
-      return { rev, topic };
+      const { rev, topic, topics } = await ws("ws:session:set", { sessionId, topicId });
+      return { rev, topic, topics };
     },
     setSessionTopics: async (sessionId, p) => {
       await requireTopicTags();

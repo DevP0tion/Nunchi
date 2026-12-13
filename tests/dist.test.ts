@@ -81,9 +81,7 @@ test(
         expect(sub.hookSpecificOutput.hookEventName).toBe("SubagentStart");
         const stop = run("dist/hooks/stop-check.js", { session_id: "nodeps" });
         if (stop) JSON.parse(stop);
-        // 주제 훅 3종 — 출력이 있으면 JSON 하나여야 한다 (session-end는 세션을 지우므로 마지막)
-        const pre = run("dist/hooks/pre-tool-use.js", { session_id: "nodeps", tool_name: "Edit", tool_input: { file_path: join(proj, "a.ts") } });
-        if (pre) JSON.parse(pre);
+        // 주제 훅 2종 — 출력이 있으면 JSON 하나여야 한다 (session-end는 세션을 지우므로 마지막)
         const post = run("dist/hooks/post-tool-use.js", { session_id: "nodeps", tool_name: "Read" });
         if (post) JSON.parse(post);
         await mem.registerSession({ sessionId: "nodeps" });

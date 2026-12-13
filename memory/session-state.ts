@@ -7,6 +7,9 @@
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+/** 주제 핵심 영역 상한: 태그된 기억(observe·코어 제외)을 주제 신뢰도순으로 최대 30개. 여러 주제가 활성이면 합쳐서 30개 */
+export const TOPIC_AREA_MAX = 30;
+
 export interface TopicState {
   id: number;
   name: string;

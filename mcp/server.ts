@@ -9,7 +9,7 @@ import { z } from "zod";
 import { connectMemory, type MemoryClient } from "../memory/client.ts";
 import { similarNames } from "../memory/tokens.ts";
 import { VERSION, loadConfig, resolveDocDir } from "../hooks/config.ts";
-import { TOPIC_CLEARED, formatTopicBlock } from "../hooks/topic.ts";
+import { formatTopicsBlock } from "../hooks/topic.ts";
 import { writeDelivered } from "../memory/session-state.ts";
 
 const projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
@@ -311,7 +311,7 @@ async function askTopics(
   if (!ids.length && !off) return plain("주제를 적용하지 않았다");
   const st = await m.setSessionTopics(sessionId, { ...(ids.length && { topicIds: ids, add: true }), ...(off && { recommendOff: true }) });
   markDelivered(sessionId, st.rev);
-  const block = ids.length && st.topic ? formatTopicBlock(st.topic) : "주제를 적용하지 않았다";
+  const block = ids.length ? formatTopicsBlock(st.topics ?? []) : "주제를 적용하지 않았다";
   return plain(off ? `${block}\n이 세션에서는 주제를 다시 묻지 않는다` : block);
 }
 
@@ -409,7 +409,8 @@ server.registerTool(
                   recommendOff,
                 });
         markDelivered(sessionId, st.rev);
-        return plain(st.topic ? formatTopicBlock(st.topic) : TOPIC_CLEARED);
+        // 구버전 서버의 응답에는 topics가 없다 — 대표 주제 하나로 보인다
+        return plain(formatTopicsBlock(st.topics ?? (st.topic ? [st.topic] : [])));
       }
       if (!memoryIds?.length) return fail(`${action}에는 memory_ids가 필요하다`);
       const t = await find();

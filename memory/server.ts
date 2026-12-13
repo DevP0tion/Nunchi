@@ -247,8 +247,10 @@ if (import.meta.main) {
   };
   /** 만료 세션 정리 — 행과 상태 파일, 폴더 어긋남 상태 */
   const expire = () => topics.expireSessions().forEach((id) => { dropFiles(id); dropGate(`s:${id}`); });
+  /** rev 비교용 — 주제 블록에 나오는 것만 본다(applied 제외). rev를 보는 훅은 주제 블록만 다시 내고 코어는 다시 싣지 않는다 */
+  const revKey = (ts: TopicState[] | null) => JSON.stringify(ts && ts.map(({ applied, ...t }) => t));
   /** 세션별로 렌더링한 주제 상태가 파일과 다르면 파일을 다시 쓴다 — 훅은 rev만 비교하므로
-   *  rev는 활성 주제(topics)가 달라질 때만 올린다 */
+   *  rev는 주입 내용(revKey)이 달라질 때만 올린다 */
   // shortcut: 변경마다 모든 세션 상태를 다시 계산, 세션이 수십 개를 넘으면 영향받은 세션만 동기화
   function syncSessionStates(): void {
     for (const row of topics.sessions()) {
@@ -257,9 +259,10 @@ if (import.meta.main) {
         const cur = readSessionState(docDir, row.session_id);
         if (!cur && !want.topics.length) continue;
         // 구버전 서버가 쓴 파일(topics 없음)의 주제 없음은 빈 배열과 같다 — 업그레이드 뒤 해제 알림이 다시 나가지 않게
-        const same = JSON.stringify(cur?.topics ?? (cur?.topic ? null : [])) === JSON.stringify(want.topics);
-        if (same && JSON.stringify(cur!.topic) === JSON.stringify(want.topic)) continue;
-        // 대표 주제만 바뀌면(활성 집합은 그대로) 파일만 고치고 rev는 그대로 둔다
+        const curTopics = cur?.topics ?? (cur?.topic ? null : []);
+        if (JSON.stringify([curTopics, cur?.topic]) === JSON.stringify([want.topics, want.topic])) continue;
+        // 대표 주제나 applied만 바뀌면(주입 내용은 그대로) 파일만 고치고 rev는 그대로 둔다
+        const same = revKey(curTopics) === revKey(want.topics);
         writeSessionState(docDir, row.session_id, { rev: same ? row.topic_rev : topics.bumpRev(row.session_id), ...want });
       } catch (e) {
         console.error(`[nunchi] 세션 상태 파일 쓰기 실패 (${row.session_id}): ${e}`);
