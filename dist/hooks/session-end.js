@@ -112,7 +112,9 @@ function loadConfig(projectDir) {
     path: typeof merged.path === "string" && merged.path.trim() ? merged.path.trim() : DEFAULTS.path,
     port: Number.isFinite(merged.port) ? merged.port : null,
     "external-address": typeof merged["external-address"] === "string" && merged["external-address"].trim() ? merged["external-address"].trim() : null,
-    "policy-priority": normalizePriority(merged["policy-priority"])
+    "policy-priority": normalizePriority(merged["policy-priority"]),
+    "check-agent-calls": Number.isInteger(merged["check-agent-calls"]) && merged["check-agent-calls"] >= 0 ? merged["check-agent-calls"] : DEFAULTS["check-agent-calls"],
+    "topic-recommend": merged["topic-recommend"] !== false
   };
 }
 function normalizePriority(v) {
@@ -144,13 +146,15 @@ function resolveDocPath(projectDir, cfg) {
   return join(resolveDocDir(projectDir, cfg), DOC_FILENAME);
 }
 function formatMemoryEntries(rows) {
-  return rows.map((r) => `- (#${r.id}) [${label(r)}\xB7\uC2E0\uB8B0\uB3C4${r.confidence}] ${r.area}: ${r.rule} (\uADFC\uAC70: ${r.evidence})`).join(`
+  return rows.map((r) => `- (#${r.id}) [${label(r)}\xB7${trust(r)}] ${r.area}: ${r.rule} (\uADFC\uAC70: ${r.evidence})`).join(`
 `);
 }
-var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.14.0", DEFAULTS, DOC_FILENAME = "calibration.md", SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section;
+var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.15.0", DEFAULTS, DOC_FILENAME = "calibration.md", SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section, trust = (r) => r.section !== "task" ? `\uC2E0\uB8B0\uB3C4${r.confidence}` : r.confidence <= 1 ? "\uBBF8\uAC80\uC99D" : `\uC7AC\uD655\uC778 ${r.confidence - 1}\uD68C`;
 var init_config = __esm(() => {
   PLUGIN_ROOT = fileURLToPath(new URL(BUNDLED ? "../../" : "../", import.meta.url));
   DEFAULTS = {
+    "check-agent-calls": 4,
+    "topic-recommend": true,
     "auto-start": true,
     path: ".claude/nunchi",
     port: null,
@@ -4088,7 +4092,7 @@ var init_esm_debug3 = __esm(() => {
 var claude;
 var init_claude_provider = __esm(() => {
   claude = {
-    argv: (model) => ["claude", "-p", "--model", model],
+    argv: (model) => ["claude", "-p", "--model", model, "--safe-mode", "--no-session-persistence", "--tools", ""],
     output: "stdout"
   };
 });
@@ -4244,12 +4248,18 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
         throw new Error(`[nunchi] memory server \uBBF8\uAE30\uB3D9 (port ${port}) \u2014 auto-start\uAC00 \uAEBC\uC838 \uC788\uC5B4 \uC2A4\uD3F0\uD558\uC9C0 \uC54A\uC74C`);
       }
       if (process.platform === "win32" && process.env.NUNCHI_NO_WINDOW !== "1") {
-        spawn("cmd", ["/d", "/s", "/c", `"start "Nunchi [${basename(projectDir)}]" bun "${SERVER_PATH}""`], {
-          env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir },
-          detached: true,
-          stdio: "ignore",
-          windowsVerbatimArguments: true
-        }).unref();
+        const title = `Nunchi [${basename(projectDir)}]`;
+        const env = { ...process.env, CLAUDE_PROJECT_DIR: projectDir };
+        if (Bun.which("wt") && !`${title}${projectDir}${SERVER_PATH}`.includes(";")) {
+          spawn("wt", ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH], { env, detached: true, stdio: "ignore" }).unref();
+        } else {
+          spawn("cmd", ["/d", "/s", "/c", `"start "${title}" bun "${SERVER_PATH}""`], {
+            env,
+            detached: true,
+            stdio: "ignore",
+            windowsVerbatimArguments: true
+          }).unref();
+        }
       } else {
         spawn("bun", [SERVER_PATH], {
           env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir },
@@ -4284,12 +4294,30 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
     return res;
   };
   const ws = (ev, payload) => req(ev, payload, 1500);
+  let topicTags = null;
+  const requireTopicTags = async () => {
+    if (topicTags === null) {
+      try {
+        const r = await s.timeout(2000).emitWithAck("mem:info");
+        topicTags = r?.ok === true && r.topicTags === true;
+      } catch {}
+    }
+    if (!topicTags)
+      throw new Error("memory server\uAC00 \uAD6C\uBC84\uC804\uC774\uB2E4 \u2014 \uC11C\uBC84\uB97C \uC885\uB8CC\uD55C \uB4A4 \uB2E4\uC2DC \uC2DC\uC791\uD55C\uB2E4");
+  };
   return {
     doc: async () => (await req("mem:doc")).doc ?? null,
     add: async (e) => (await req("mem:add", e)).id,
+    record: async (e) => {
+      if (e.topics !== undefined || e.newTopics !== undefined)
+        await requireTopicTags();
+      const r = await req("mem:add", e);
+      return { id: r.id, similar: r.similar ?? [], ...r.tagged && { tagged: r.tagged }, ...r.active && { active: r.active } };
+    },
     update: async (id, fields) => (await req("mem:update", { id, ...fields })).updated,
     remove: async (id) => (await req("mem:remove", { id })).removed,
     promote: async (sources, e) => (await req("mem:promote", { ...e, sources })).id,
+    promoteInto: async (sources, target) => (await req("mem:promote", { sources, into: target })).updated,
     link: async (id, refs) => (await req("mem:update", { id, link: refs })).updated,
     tree: async (id) => (await req("mem:tree", { id })).tree ?? null,
     exportEvents: async () => {
@@ -4301,19 +4329,32 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
     core: async () => (await req("mem:core")).rows,
     stamp: async () => (await req("mem:stamp")).stamp ?? null,
     topics: async () => (await ws("ws:board")).topics,
-    createTopic: async (t) => (await ws("ws:topic:create", t)).id,
+    topicMemberIds: async (topicId) => (await ws("ws:topic", { id: topicId })).members.map((m) => m.id),
+    createTopic: async (t) => {
+      if (t.parentId != null)
+        await requireTopicTags();
+      return (await ws("ws:topic:create", t)).id;
+    },
     linkTopic: async (topicId, memoryIds) => (await ws("ws:topic:link", { topicId, memoryIds })).count,
     unlinkTopic: async (topicId, memoryIds) => (await ws("ws:topic:unlink", { topicId, memoryIds })).count,
     topicByName: async (name) => (await ws("ws:board")).topics.find((t) => t.name === name.trim()) ?? null,
-    registerSession: async (p) => ({ created: Boolean((await ws("ws:session:register", p)).created) }),
+    registerSession: async (p) => {
+      const r = await ws("ws:session:register", p);
+      return { created: Boolean(r.created), ...r.recommend && { recommend: r.recommend } };
+    },
     endSession: async (sessionId) => void await ws("ws:session:end", { sessionId }),
     setSessionTopic: async (sessionId, topicId) => {
-      const { rev, topic } = await ws("ws:session:set", { sessionId, topicId });
-      return { rev, topic };
+      const { rev, topic, topics } = await ws("ws:session:set", { sessionId, topicId });
+      return { rev, topic, topics };
+    },
+    setSessionTopics: async (sessionId, p) => {
+      await requireTopicTags();
+      const { rev, topic, topics, recommendOff } = await ws("ws:session:set", { sessionId, ...p });
+      return { rev, topic, topics, recommendOff };
     },
     sessionState: async (sessionId) => {
-      const { rev, topic, memberIds } = await ws("ws:session", { sessionId });
-      return { rev, topic, memberIds };
+      const { rev, topic, topics, memberIds, recommendOff } = await ws("ws:session", { sessionId });
+      return { rev, topic, topics, memberIds, recommendOff };
     },
     shutdown: async () => {
       const gone = new Promise((resolve) => {
@@ -4349,7 +4390,7 @@ var init_client = __esm(() => {
       super([
         `[nunchi] port ${port}\uC758 memory server\uB294 \uC774 \uD504\uB85C\uC81D\uD2B8 \uC18C\uC720\uAC00 \uC544\uB2D8`,
         `(\uC11C\uBC84: ${serverDir ?? "\uC2DD\uBCC4 \uBD88\uAC00 \u2014 \uAD6C\uBC84\uC804 \uC11C\uBC84"}, \uAE30\uB300: ${expectedDir}).`,
-        `\uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC54C\uB9B4 \uAC83: \uC81C\uBAA9\uC774 "Nunchi [...]"\uC778 \uD574\uB2F9 memory server \uCC3D\uC744 \uB2EB\uACE0 \uC138\uC158\uC744 \uB2E4\uC2DC \uC2DC\uC791\uD558\uAC70\uB098,`,
+        `\uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC54C\uB9B4 \uAC83: \uC81C\uBAA9\uC774 "Nunchi [...]"\uC778 \uD574\uB2F9 memory server \uD0ED(\uB610\uB294 \uCC3D)\uC744 \uB2EB\uACE0 \uC138\uC158\uC744 \uB2E4\uC2DC \uC2DC\uC791\uD558\uAC70\uB098,`,
         `\uC774 \uD504\uB85C\uC81D\uD2B8 .claude/nunchi.json\uC758 "port"\uC5D0 \uB2E4\uB978 \uD3EC\uD2B8 \uBC88\uD638\uB97C \uC9C0\uC815\uD558\uBA74 \uB2E4\uC74C \uC138\uC158\uBD80\uD130 \uD574\uACB0\uB41C\uB2E4.`
       ].join(" "));
       this.port = port;

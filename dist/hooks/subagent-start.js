@@ -112,7 +112,9 @@ function loadConfig(projectDir) {
     path: typeof merged.path === "string" && merged.path.trim() ? merged.path.trim() : DEFAULTS.path,
     port: Number.isFinite(merged.port) ? merged.port : null,
     "external-address": typeof merged["external-address"] === "string" && merged["external-address"].trim() ? merged["external-address"].trim() : null,
-    "policy-priority": normalizePriority(merged["policy-priority"])
+    "policy-priority": normalizePriority(merged["policy-priority"]),
+    "check-agent-calls": Number.isInteger(merged["check-agent-calls"]) && merged["check-agent-calls"] >= 0 ? merged["check-agent-calls"] : DEFAULTS["check-agent-calls"],
+    "topic-recommend": merged["topic-recommend"] !== false
   };
 }
 function normalizePriority(v) {
@@ -144,13 +146,15 @@ function resolveDocPath(projectDir, cfg) {
   return join(resolveDocDir(projectDir, cfg), DOC_FILENAME);
 }
 function formatMemoryEntries(rows) {
-  return rows.map((r) => `- (#${r.id}) [${label(r)}\xB7\uC2E0\uB8B0\uB3C4${r.confidence}] ${r.area}: ${r.rule} (\uADFC\uAC70: ${r.evidence})`).join(`
+  return rows.map((r) => `- (#${r.id}) [${label(r)}\xB7${trust(r)}] ${r.area}: ${r.rule} (\uADFC\uAC70: ${r.evidence})`).join(`
 `);
 }
-var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.14.0", DEFAULTS, DOC_FILENAME = "calibration.md", SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section;
+var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.15.0", DEFAULTS, DOC_FILENAME = "calibration.md", SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section, trust = (r) => r.section !== "task" ? `\uC2E0\uB8B0\uB3C4${r.confidence}` : r.confidence <= 1 ? "\uBBF8\uAC80\uC99D" : `\uC7AC\uD655\uC778 ${r.confidence - 1}\uD68C`;
 var init_config = __esm(() => {
   PLUGIN_ROOT = fileURLToPath(new URL(BUNDLED ? "../../" : "../", import.meta.url));
   DEFAULTS = {
+    "check-agent-calls": 4,
+    "topic-recommend": true,
     "auto-start": true,
     path: ".claude/nunchi",
     port: null,
@@ -4088,7 +4092,7 @@ var init_esm_debug3 = __esm(() => {
 var claude;
 var init_claude_provider = __esm(() => {
   claude = {
-    argv: (model) => ["claude", "-p", "--model", model],
+    argv: (model) => ["claude", "-p", "--model", model, "--safe-mode", "--no-session-persistence", "--tools", ""],
     output: "stdout"
   };
 });
@@ -4244,12 +4248,18 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
         throw new Error(`[nunchi] memory server \uBBF8\uAE30\uB3D9 (port ${port}) \u2014 auto-start\uAC00 \uAEBC\uC838 \uC788\uC5B4 \uC2A4\uD3F0\uD558\uC9C0 \uC54A\uC74C`);
       }
       if (process.platform === "win32" && process.env.NUNCHI_NO_WINDOW !== "1") {
-        spawn("cmd", ["/d", "/s", "/c", `"start "Nunchi [${basename(projectDir)}]" bun "${SERVER_PATH}""`], {
-          env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir },
-          detached: true,
-          stdio: "ignore",
-          windowsVerbatimArguments: true
-        }).unref();
+        const title = `Nunchi [${basename(projectDir)}]`;
+        const env = { ...process.env, CLAUDE_PROJECT_DIR: projectDir };
+        if (Bun.which("wt") && !`${title}${projectDir}${SERVER_PATH}`.includes(";")) {
+          spawn("wt", ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH], { env, detached: true, stdio: "ignore" }).unref();
+        } else {
+          spawn("cmd", ["/d", "/s", "/c", `"start "${title}" bun "${SERVER_PATH}""`], {
+            env,
+            detached: true,
+            stdio: "ignore",
+            windowsVerbatimArguments: true
+          }).unref();
+        }
       } else {
         spawn("bun", [SERVER_PATH], {
           env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir },
@@ -4284,12 +4294,30 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
     return res;
   };
   const ws = (ev, payload) => req(ev, payload, 1500);
+  let topicTags = null;
+  const requireTopicTags = async () => {
+    if (topicTags === null) {
+      try {
+        const r = await s.timeout(2000).emitWithAck("mem:info");
+        topicTags = r?.ok === true && r.topicTags === true;
+      } catch {}
+    }
+    if (!topicTags)
+      throw new Error("memory server\uAC00 \uAD6C\uBC84\uC804\uC774\uB2E4 \u2014 \uC11C\uBC84\uB97C \uC885\uB8CC\uD55C \uB4A4 \uB2E4\uC2DC \uC2DC\uC791\uD55C\uB2E4");
+  };
   return {
     doc: async () => (await req("mem:doc")).doc ?? null,
     add: async (e) => (await req("mem:add", e)).id,
+    record: async (e) => {
+      if (e.topics !== undefined || e.newTopics !== undefined)
+        await requireTopicTags();
+      const r = await req("mem:add", e);
+      return { id: r.id, similar: r.similar ?? [], ...r.tagged && { tagged: r.tagged }, ...r.active && { active: r.active } };
+    },
     update: async (id, fields) => (await req("mem:update", { id, ...fields })).updated,
     remove: async (id) => (await req("mem:remove", { id })).removed,
     promote: async (sources, e) => (await req("mem:promote", { ...e, sources })).id,
+    promoteInto: async (sources, target) => (await req("mem:promote", { sources, into: target })).updated,
     link: async (id, refs) => (await req("mem:update", { id, link: refs })).updated,
     tree: async (id) => (await req("mem:tree", { id })).tree ?? null,
     exportEvents: async () => {
@@ -4301,19 +4329,32 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
     core: async () => (await req("mem:core")).rows,
     stamp: async () => (await req("mem:stamp")).stamp ?? null,
     topics: async () => (await ws("ws:board")).topics,
-    createTopic: async (t) => (await ws("ws:topic:create", t)).id,
+    topicMemberIds: async (topicId) => (await ws("ws:topic", { id: topicId })).members.map((m) => m.id),
+    createTopic: async (t) => {
+      if (t.parentId != null)
+        await requireTopicTags();
+      return (await ws("ws:topic:create", t)).id;
+    },
     linkTopic: async (topicId, memoryIds) => (await ws("ws:topic:link", { topicId, memoryIds })).count,
     unlinkTopic: async (topicId, memoryIds) => (await ws("ws:topic:unlink", { topicId, memoryIds })).count,
     topicByName: async (name) => (await ws("ws:board")).topics.find((t) => t.name === name.trim()) ?? null,
-    registerSession: async (p) => ({ created: Boolean((await ws("ws:session:register", p)).created) }),
+    registerSession: async (p) => {
+      const r = await ws("ws:session:register", p);
+      return { created: Boolean(r.created), ...r.recommend && { recommend: r.recommend } };
+    },
     endSession: async (sessionId) => void await ws("ws:session:end", { sessionId }),
     setSessionTopic: async (sessionId, topicId) => {
-      const { rev, topic } = await ws("ws:session:set", { sessionId, topicId });
-      return { rev, topic };
+      const { rev, topic, topics } = await ws("ws:session:set", { sessionId, topicId });
+      return { rev, topic, topics };
+    },
+    setSessionTopics: async (sessionId, p) => {
+      await requireTopicTags();
+      const { rev, topic, topics, recommendOff } = await ws("ws:session:set", { sessionId, ...p });
+      return { rev, topic, topics, recommendOff };
     },
     sessionState: async (sessionId) => {
-      const { rev, topic, memberIds } = await ws("ws:session", { sessionId });
-      return { rev, topic, memberIds };
+      const { rev, topic, topics, memberIds, recommendOff } = await ws("ws:session", { sessionId });
+      return { rev, topic, topics, memberIds, recommendOff };
     },
     shutdown: async () => {
       const gone = new Promise((resolve) => {
@@ -4349,7 +4390,7 @@ var init_client = __esm(() => {
       super([
         `[nunchi] port ${port}\uC758 memory server\uB294 \uC774 \uD504\uB85C\uC81D\uD2B8 \uC18C\uC720\uAC00 \uC544\uB2D8`,
         `(\uC11C\uBC84: ${serverDir ?? "\uC2DD\uBCC4 \uBD88\uAC00 \u2014 \uAD6C\uBC84\uC804 \uC11C\uBC84"}, \uAE30\uB300: ${expectedDir}).`,
-        `\uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC54C\uB9B4 \uAC83: \uC81C\uBAA9\uC774 "Nunchi [...]"\uC778 \uD574\uB2F9 memory server \uCC3D\uC744 \uB2EB\uACE0 \uC138\uC158\uC744 \uB2E4\uC2DC \uC2DC\uC791\uD558\uAC70\uB098,`,
+        `\uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC54C\uB9B4 \uAC83: \uC81C\uBAA9\uC774 "Nunchi [...]"\uC778 \uD574\uB2F9 memory server \uD0ED(\uB610\uB294 \uCC3D)\uC744 \uB2EB\uACE0 \uC138\uC158\uC744 \uB2E4\uC2DC \uC2DC\uC791\uD558\uAC70\uB098,`,
         `\uC774 \uD504\uB85C\uC81D\uD2B8 .claude/nunchi.json\uC758 "port"\uC5D0 \uB2E4\uB978 \uD3EC\uD2B8 \uBC88\uD638\uB97C \uC9C0\uC815\uD558\uBA74 \uB2E4\uC74C \uC138\uC158\uBD80\uD130 \uD574\uACB0\uB41C\uB2E4.`
       ].join(" "));
       this.port = port;
@@ -4365,92 +4406,11 @@ init_config();
 
 // hooks/topic.ts
 init_config();
-import { isAbsolute as isAbsolute2, resolve } from "path";
-var CORE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 '\uBC8C\uC8FC\uB294 \uAC83'\xB7'\uAD8C\uC7A5(\uBC29\uBC95)' \uC2E0\uB8B0\uB3C4 \uB192\uC74C(3+). \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
-var CORE_OUTSIDE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 \uC8FC\uC81C \uBC16, \uC804\uBB38\uC740 nunchi_list(ids)\uB85C \uC870\uD68C. \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
-var TOPIC_LIST_MAX = 20;
-var TOPIC_CLEARED = "[nunchi] \uD604\uC7AC \uC8FC\uC81C \uC5C6\uC74C \u2014 \uC774\uC804\uC5D0 \uC8FC\uC785\uB41C \uC8FC\uC81C \uBE14\uB85D\uC740 \uBB34\uD6A8";
-function sessionIdLine(sid) {
-  return `[nunchi] \uC774 \uC138\uC158 id: ${sid} \u2014 nunchi_topic\xB7nunchi_record\xB7nunchi_update\xB7nunchi_search \uD638\uCD9C \uC2DC session_id\uB85C \uB118\uAE34\uB2E4`;
-}
-function formatTopicList(topics, max = TOPIC_LIST_MAX) {
-  const lines = [];
-  if (topics.length) {
-    lines.push("[nunchi] \uC8FC\uC81C \uBAA9\uB85D:");
-    const shown = topics.slice(0, max);
-    for (const t of shown)
-      lines.push(t.description ? `- ${t.name} \u2014 ${t.description}` : `- ${t.name}`);
-    if (topics.length > shown.length)
-      lines.push(`- \uC678 ${topics.length - shown.length}\uAC1C \u2014 \uC804\uCCB4\uB294 nunchi_topic(list)`);
-  }
-  lines.push("[nunchi] \uC791\uC5C5\uC744 \uC2DC\uC791\uD560 \uB54C \uB9DE\uB294 \uC8FC\uC81C\uAC00 \uC788\uC73C\uBA74 nunchi_topic(set)\uC73C\uB85C \uC124\uC815\uD55C\uB2E4. \uC0AC\uC6A9\uC790\uAC00 \uC8FC\uC81C \uBCC0\uACBD\uC744 \uC694\uCCAD\uD558\uBA74(`/nunchi:topic`, \uC790\uC5F0\uC5B4) \uB530\uB978\uB2E4. \uC791\uC5C5\uACF5\uAC04 \uBC16 \uD30C\uC77C\uC744 \uACE0\uCCD0\uC57C \uD558\uBA74 \uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC54C\uB9B0\uB2E4.");
-  return lines.join(`
-`);
-}
-function formatTopicBlock(t, changed = false, maxAreas = Infinity) {
-  const lines = [];
-  if (changed)
-    lines.push("[nunchi] \uC8FC\uC81C \uC815\uBCF4\uAC00 \uAC31\uC2E0\uB428");
-  lines.push(`[nunchi] \uD604\uC7AC \uC8FC\uC81C: ${t.name}${t.description ? ` \u2014 ${t.description}` : ""}`);
-  lines.push(t.folders.length ? `\uC791\uC5C5\uACF5\uAC04: ${t.folders.join(", ")} \u2014 \uC774 \uD3F4\uB354\uB4E4 \uC548\uC5D0\uC11C \uC791\uC5C5\uD55C\uB2E4` : "\uC791\uC5C5\uACF5\uAC04: (\uC9C0\uC815 \uC5C6\uC74C)");
-  if (t.areas.length) {
-    lines.push("\uC8FC\uC81C \uD575\uC2EC \uC601\uC5ED(\uC8FC\uC81C \uC2E0\uB8B0\uB3C4 3+, \uC804\uBB38\uC740 nunchi_list(ids)\uB85C \uC870\uD68C):");
-    const shown = t.areas.slice(0, maxAreas);
-    for (const a of shown)
-      lines.push(`- #${a.id} ${a.area}`);
-    if (t.areas.length > shown.length)
-      lines.push(`- \uC678 ${t.areas.length - shown.length}\uAC1C`);
-  }
-  return lines.join(`
-`);
-}
-function fitTopicBlock(t, budget) {
-  let n = t.areas.length;
-  let block = formatTopicBlock(t, false, n);
-  while (n > 0 && block.length > budget)
-    block = formatTopicBlock(t, false, --n);
-  return block;
-}
-function formatCoreBlock(core, memberIds) {
-  if (!core.length)
-    return "";
-  if (memberIds === null)
-    return `${CORE_HEADING}
-${formatMemoryEntries(core)}`;
-  const ids = new Set(memberIds);
-  const inside = core.filter((r) => ids.has(r.id));
-  const outside = core.filter((r) => !ids.has(r.id));
-  const blocks = [];
-  if (inside.length)
-    blocks.push(`${CORE_HEADING}
-${formatMemoryEntries(inside)}`);
-  if (outside.length)
-    blocks.push(`${CORE_OUTSIDE_HEADING}
-${outside.map((r) => `- #${r.id} \xB7 ${r.area}`).join(`
-`)}`);
-  return blocks.join(`
-
-`);
-}
-function norm(projectDir, p) {
-  const slashed = p.replace(/\\/g, "/");
-  const abs = isAbsolute2(slashed) ? resolve(slashed) : resolve(projectDir, slashed);
-  const out = abs.replace(/\\/g, "/");
-  return process.platform === "win32" ? out.toLowerCase() : out;
-}
-function inWorkspace(projectDir, folders, filePath) {
-  if (!folders.length)
-    return true;
-  const file = norm(projectDir, filePath);
-  return folders.some((f) => {
-    const folder = norm(projectDir, f);
-    return file === folder || file.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
-  });
-}
 
 // memory/session-state.ts
 import { mkdirSync, readFileSync as readFileSync2, readdirSync, renameSync, rmSync, writeFileSync } from "fs";
 import { dirname, join as join2 } from "path";
+var TOPIC_AREA_MAX = 30;
 function sessionsDir(docDir) {
   return join2(docDir, "sessions");
 }
@@ -4499,6 +4459,24 @@ function writeDelivered(docDir, sid, agentId, rev) {
   if (name)
     writeAtomic(join2(sessionsDir(docDir), name), String(rev));
 }
+function readInjected(docDir, sid) {
+  if (!SAFE_ID.test(sid))
+    return {};
+  try {
+    const m = JSON.parse(readFileSync2(join2(sessionsDir(docDir), `${sid}.injected`), "utf8"));
+    return m && typeof m === "object" ? m : {};
+  } catch {
+    return {};
+  }
+}
+function writeInjected(docDir, sid, m) {
+  if (SAFE_ID.test(sid))
+    writeAtomic(join2(sessionsDir(docDir), `${sid}.injected`), JSON.stringify(m));
+}
+function clearInjected(docDir, sid) {
+  if (SAFE_ID.test(sid))
+    rmSync(join2(sessionsDir(docDir), `${sid}.injected`), { force: true });
+}
 function removeSessionFiles(docDir, sid) {
   if (!SAFE_ID.test(sid))
     return;
@@ -4514,15 +4492,169 @@ function removeSessionFiles(docDir, sid) {
       rmSync(join2(dir, n), { force: true });
 }
 
+// memory/paths.ts
+import { isAbsolute as isAbsolute2, resolve } from "path";
+function norm(projectDir, p) {
+  const slashed = p.replace(/\\/g, "/");
+  const abs = isAbsolute2(slashed) ? resolve(slashed) : resolve(projectDir, slashed);
+  const out = abs.replace(/\\/g, "/");
+  return process.platform === "win32" ? out.toLowerCase() : out;
+}
+function inWorkspace(projectDir, folders, filePath) {
+  if (!folders.length)
+    return true;
+  const file = norm(projectDir, filePath);
+  return folders.some((f) => {
+    const folder = norm(projectDir, f);
+    return file === folder || file.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
+  });
+}
+
+// hooks/topic.ts
+var CORE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 '\uBC8C\uC8FC\uB294 \uAC83'\xB7'\uAD8C\uC7A5(\uBC29\uBC95)' \uC2E0\uB8B0\uB3C4 \uB192\uC74C(3+). \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
+var CORE_OUTSIDE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 \uC8FC\uC81C \uBC16, \uC804\uBB38\uC740 nunchi_list(ids)\uB85C \uC870\uD68C. \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
+var TOPIC_LIST_MAX = 20;
+var TOPIC_CLEARED = "[nunchi] \uD604\uC7AC \uC8FC\uC81C \uC5C6\uC74C \u2014 \uC774\uC804\uC5D0 \uC8FC\uC785\uB41C \uC8FC\uC81C \uBE14\uB85D\uC740 \uBB34\uD6A8";
+var RECOMMEND_OFF = "[nunchi] \uAD8C\uC7A5 \uC9C8\uBB38 \uAEBC\uC9D0 \u2014 \uC8FC\uC81C\uAC00 \uBC14\uB00C\uC5B4\uB3C4 \uB2E4\uC2DC \uBB3B\uC9C0 \uC54A\uB294\uB2E4";
+var UNATTENDED = "\uC0AC\uC6A9\uC790\uAC00 \uC9C0\uCF1C\uBCF4\uC9C0 \uC54A\uB294 \uC2E4\uD589\uC774\uBA74 ask\uB97C \uBD80\uB974\uC9C0 \uC54A\uACE0 1\uBC88 \uAE30\uC874 \uC8FC\uC81C\uB97C nunchi_topic(set)\uC73C\uB85C \uC801\uC6A9\uD55C \uB4A4 \uBCF4\uACE0\uC5D0 \uC801\uB294\uB2E4. \uAE30\uC874 \uD6C4\uBCF4\uAC00 \uC5C6\uC73C\uBA74 \uC8FC\uC81C \uC5C6\uC774 \uC9C4\uD589\uD55C\uB2E4.";
+function sessionIdLine(sid) {
+  return `[nunchi] \uC774 \uC138\uC158 id: ${sid} \u2014 nunchi_topic\xB7nunchi_record\xB7nunchi_update\xB7nunchi_search \uD638\uCD9C \uC2DC session_id\uB85C \uB118\uAE34\uB2E4`;
+}
+function formatTopicList(topics, max = TOPIC_LIST_MAX) {
+  const lines = [];
+  if (topics.length) {
+    lines.push("[nunchi] \uC8FC\uC81C \uBAA9\uB85D:");
+    const shown = topics.slice(0, max);
+    for (const t of shown)
+      lines.push(t.description ? `- ${t.name} \u2014 ${t.description}` : `- ${t.name}`);
+    if (topics.length > shown.length)
+      lines.push(`- \uC678 ${topics.length - shown.length}\uAC1C \u2014 \uC804\uCCB4\uB294 nunchi_topic(list)`);
+  }
+  lines.push("[nunchi] \uC8FC\uC81C\uB294 \uAD8C\uC7A5 \uBE14\uB85D\uC774 \uB098\uC624\uBA74 nunchi_topic(ask)\uB85C \uC0AC\uC6A9\uC790\uC5D0\uAC8C \uBB3C\uC5B4 \uC801\uC6A9\uD55C\uB2E4. \uC791\uC5C5 \uC8FC\uC81C\uAC00 \uD06C\uAC8C \uBC14\uB00C\uBA74 nunchi_topic(list)\uC5D0\uC11C \uD6C4\uBCF4\uB97C \uACE8\uB77C \uAC19\uC740 \uBC29\uC2DD\uC73C\uB85C \uB2E4\uC2DC \uBB3B\uB294\uB2E4. \uC0AC\uC6A9\uC790\uAC00 \uACE0\uB974\uAC70\uB098 \uC694\uCCAD\uD558\uC9C0 \uC54A\uC740 \uC8FC\uC81C\uB294 \uC2A4\uC2A4\uB85C \uC801\uC6A9\uD558\uC9C0 \uC54A\uB294\uB2E4(\uC0AC\uC6A9\uC790\uAC00 \uC9C0\uCF1C\uBCF4\uC9C0 \uC54A\uB294 \uC2E4\uD589\uC5D0\uC11C \uAD8C\uC7A5 1\uBC88\uC744 \uC801\uC6A9\uD558\uB294 \uAC83\uC740 \uC608\uC678). \uC0AC\uC6A9\uC790\uAC00 \uC8FC\uC81C \uBCC0\uACBD\uC744 \uC694\uCCAD\uD558\uBA74(`/nunchi:topic`, \uC790\uC5F0\uC5B4) nunchi_topic(set)\uC73C\uB85C \uB530\uB978\uB2E4. \uAE30\uB85D\uD560 \uB54C \uB9DE\uB294 \uC8FC\uC81C\uB97C nunchi_record\uC758 topics\uB85C \uD0DC\uADF8\uD55C\uB2E4.");
+  return lines.join(`
+`);
+}
+function formatRecommendBlock(sid, topics) {
+  const n = topics.length;
+  const lines = n ? [
+    `[nunchi] \uAD8C\uC7A5 \uC8FC\uC81C (\uAE30\uC874 ${n}\uAC1C):`,
+    ...topics.map((t, i) => `${i + 1}. ${t.name}${t.description ? ` \u2014 ${t.description}` : ""} (\uADFC\uAC70: ${t.reasons.join(", ")})`)
+  ] : ["[nunchi] \uAD8C\uC7A5 \uC8FC\uC81C: \uB9DE\uB294 \uAE30\uC874 \uC8FC\uC81C\uAC00 \uC5C6\uB2E4"];
+  const args = [`session_id: "${sid}"`, ...n ? ["names: [\uC704 \uC8FC\uC81C \uC774\uB984]"] : [], ...n < 3 ? ["proposals: [{name, description}]"] : []];
+  lines.push(`\uC791\uC5C5\uC744 \uC2DC\uC791\uD558\uAE30 \uC804\uC5D0 nunchi_topic(action: "ask", ${args.join(", ")})\uB97C \uD638\uCD9C\uD55C\uB2E4.${n < 3 ? "" : " proposals \uC5C6\uC774 \uD638\uCD9C\uD55C\uB2E4."}`);
+  if (n < 3)
+    lines.push(`proposals\uC5D0\uB294 \uC774 \uC694\uCCAD\uC5D0 \uB9DE\uB294 \uC0C8 \uC8FC\uC81C\uB97C ${["1\u20133", "1\u20132", "1"][n]}\uAC1C \uB123\uB294\uB2E4(\uAE30\uC874 \uC8FC\uC81C\uC640 \uACB9\uCE58\uC9C0 \uC54A\uAC8C).`);
+  lines.push("\uB3C4\uAD6C\uAC00 \uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC9C1\uC811 \uBB3B\uACE0 \uACE0\uB978 \uC8FC\uC81C\uB97C \uC801\uC6A9\uD55C\uB2E4. \uADF8 \uB4A4\uC758 \uCC98\uB9AC\uB294 \uB3C4\uAD6C \uC751\uB2F5\uC744 \uB530\uB978\uB2E4.", UNATTENDED, "\uC774\uD6C4 \uC791\uC5C5 \uC8FC\uC81C\uAC00 \uD06C\uAC8C \uBC14\uB00C\uBA74 nunchi_topic(list)\uC5D0\uC11C \uD6C4\uBCF4\uB97C \uACE8\uB77C \uAC19\uC740 \uBC29\uC2DD\uC73C\uB85C \uB2E4\uC2DC \uD638\uCD9C\uD55C\uB2E4.");
+  return lines.join(`
+`);
+}
+var CHANGED_LINE = "[nunchi] \uC8FC\uC81C \uC815\uBCF4\uAC00 \uAC31\uC2E0\uB428";
+var AREA_HEADING = "\uC8FC\uC81C \uD575\uC2EC \uC601\uC5ED(\uC8FC\uC81C \uC2E0\uB8B0\uB3C4\uC21C, \uC804\uBB38\uC740 nunchi_list(ids)\uB85C \uC870\uD68C):";
+var MULTI_HEADING = "[nunchi] \uC801\uC6A9 \uC911\uC778 \uC8FC\uC81C (\uB113\uC740 \uAC83 \u2192 \uC881\uC740 \uAC83. \uADDC\uCE59\uC774 \uCDA9\uB3CC\uD558\uBA74 \uC881\uC740 \uC8FC\uC81C\uB97C \uB530\uB978\uB2E4):";
+var nameOf = (t) => `${t.name}${t.isDefault ? " (\uAE30\uBCF8)" : ""}`;
+function formatTopicBlock(t, changed = false, maxAreas = Infinity) {
+  const lines = [];
+  if (changed)
+    lines.push(CHANGED_LINE);
+  lines.push(`[nunchi] \uD604\uC7AC \uC8FC\uC81C: ${nameOf(t)}${t.description ? ` \u2014 ${t.description}` : ""}`);
+  if (t.folders.length)
+    lines.push(`\uCC38\uC870 \uD3F4\uB354: ${t.folders.join(", ")}`);
+  if (t.areas.length) {
+    lines.push(AREA_HEADING);
+    const shown = t.areas.slice(0, maxAreas);
+    for (const a of shown)
+      lines.push(`- #${a.id} ${a.area}`);
+    if (t.areas.length > shown.length)
+      lines.push(`- \uC678 ${t.areas.length - shown.length}\uAC1C`);
+  }
+  return lines.join(`
+`);
+}
+function fitTopicBlock(t, budget, changed = false) {
+  let n = t.areas.length;
+  let block = formatTopicBlock(t, changed, n);
+  while (n > 0 && block.length > budget)
+    block = formatTopicBlock(t, changed, --n);
+  return block;
+}
+function formatTopicsBlock(topics, changed = false, budget = Infinity) {
+  if (!topics.length)
+    return TOPIC_CLEARED;
+  if (topics.length === 1 && topics[0].parentId == null)
+    return fitTopicBlock(topics[0], budget, changed);
+  const ids = new Set(topics.map((t) => t.id));
+  const tree = [];
+  const visit = (pid) => topics.filter((t) => (t.parentId != null && ids.has(t.parentId) ? t.parentId : null) === pid).forEach((t) => {
+    tree.push(t);
+    visit(t.id);
+  });
+  visit(null);
+  const seen = new Set;
+  const areas = [];
+  for (const t of [...topics].sort((a, b) => (b.depth ?? 1) - (a.depth ?? 1)))
+    for (const a of t.areas)
+      if (!seen.has(a.id)) {
+        seen.add(a.id);
+        areas.push(`- #${a.id} ${a.area} (${t.name})`);
+      }
+  const broad = topics.map((t) => t.id);
+  const render = (n, noDesc, noFolders) => {
+    const cut = (k) => new Set(broad.slice(0, k));
+    const [d, f] = [cut(noDesc), cut(noFolders)];
+    const lines = changed ? [CHANGED_LINE, MULTI_HEADING] : [MULTI_HEADING];
+    for (const t of tree) {
+      const desc = t.description && !d.has(t.id) ? ` \u2014 ${t.description}` : "";
+      const folders = t.folders.length && !f.has(t.id) ? ` \xB7 \uCC38\uC870 \uD3F4\uB354: ${t.folders.join(", ")}` : "";
+      lines.push(`${"  ".repeat(Math.max(0, (t.depth ?? 1) - 1))}- ${nameOf(t)}${desc}${folders}`);
+    }
+    if (areas.length) {
+      lines.push(AREA_HEADING, ...areas.slice(0, n));
+      if (areas.length > n)
+        lines.push(`- \uC678 ${areas.length - n}\uAC1C`);
+    }
+    return lines.join(`
+`);
+  };
+  let [n, d, f] = [Math.min(areas.length, TOPIC_AREA_MAX), 0, 0];
+  let block = render(n, d, f);
+  while (block.length > budget && n > 0)
+    block = render(--n, d, f);
+  while (block.length > budget && d < broad.length)
+    block = render(n, ++d, f);
+  while (block.length > budget && f < broad.length)
+    block = render(n, d, ++f);
+  return block;
+}
+function formatCoreBlock(core, memberIds) {
+  if (!core.length)
+    return "";
+  if (memberIds === null)
+    return `${CORE_HEADING}
+${formatMemoryEntries(core)}`;
+  const ids = new Set(memberIds);
+  const inside = core.filter((r) => ids.has(r.id));
+  const outside = core.filter((r) => !ids.has(r.id));
+  const blocks = [];
+  if (inside.length)
+    blocks.push(`${CORE_HEADING}
+${formatMemoryEntries(inside)}`);
+  if (outside.length)
+    blocks.push(`${CORE_OUTSIDE_HEADING}
+${outside.map((r) => `- #${r.id} \xB7 ${r.area}`).join(`
+`)}`);
+  return blocks.join(`
+
+`);
+}
+
 // hooks/subagent-start.ts
 var projectDir = hookProjectDir();
 var input = await readStdinJson();
 var sid = input.session_id;
 var docDir = () => resolveDocDir(projectDir, loadConfig(projectDir));
 var lines = [
-  "[nunchi] \uC774 \uD504\uB85C\uC81D\uD2B8\uB294 \uC791\uC5C5 \uAC15\uB3C4 \uBCF4\uC815 \uADDC\uC57D\uC744 \uC0AC\uC6A9\uD55C\uB2E4. \uC791\uC5C5 \uAC15\uB3C4 \uD310\uB2E8\uC774 \uC560\uB9E4\uD558\uBA74 nunchi_search(\uC720\uC758\uC5B4 \uD655\uC7A5 \uCFFC\uB9AC)\xB7nunchi_list \uB3C4\uAD6C\uB85C \uBCF4\uC815 \uD56D\uBAA9\uC744 \uC870\uD68C\uD558\uACE0, \uC608\uCE21-\uC2E4\uC81C \uBD88\uC77C\uCE58(\uC608\uCE21 \uC5B4\uAE0B\uB0A8)\uB294 nunchi_record\uB85C \uAE30\uB85D\uD55C\uB2E4.",
-  "\uC791\uC5C5 \uAE30\uB85D \uADDC\uC57D: \uC644\uACB0\uB41C \uC791\uC5C5(\uC0B0\uCD9C\uBB3C\uC774 \uB0A8\uB294 \uC694\uCCAD \uB2E8\uC704)\uC744 \uB9C8\uBB34\uB9AC\uD558\uBA74 nunchi_search\uB85C \uC720\uC0AC task \uD56D\uBAA9\uC744 \uCC3E\uC544 edit(\uC808\uCC28 \uAD50\uC815)/confirm(\uC7AC\uD655\uC778), \uC5C6\uC73C\uBA74 nunchi_record(section: task)\uB85C \uAE30\uB85D\uD55C\uB2E4.",
-  "\uD655\uC2E0 \uC5C6\uB294 \uC5B4\uAE0B\uB0A8 \uC758\uC2EC\uC740 nunchi_record(section: observe)\uB85C \uAD00\uCC30\uB9CC \uB0A8\uAE34\uB2E4 (\uC790\uB3D9 \uD68C\uC218 \uC81C\uC678)."
+  "[nunchi] \uC774 \uD504\uB85C\uC81D\uD2B8\uB294 \uC791\uC5C5 \uAC15\uB3C4 \uBCF4\uC815 \uADDC\uC57D\uC744 \uC0AC\uC6A9\uD55C\uB2E4. \uC791\uC5C5 \uAC15\uB3C4 \uD310\uB2E8\uC774 \uC560\uB9E4\uD558\uBA74 nunchi_search(\uC720\uC758\uC5B4 \uD655\uC7A5 \uCFFC\uB9AC)\xB7nunchi_list \uB3C4\uAD6C\uB85C \uBCF4\uC815 \uD56D\uBAA9\uC744 \uC870\uD68C\uD55C\uB2E4.",
+  "\uAE30\uB85D(nunchi_record\xB7nunchi_update)\uC740 \uD558\uC9C0 \uC54A\uB294\uB2E4. \uD55C \uC791\uC5C5(\uBC14\uAFBC \uD30C\uC77C\xB7\uCEE4\uBC0B)\uACFC \uD310\uB2E8\uC774 \uC2E4\uC81C \uACB0\uACFC\uC640 \uC5B4\uAE0B\uB09C \uC810\xB7\uD658\uACBD \uD2B9\uC774\uC0AC\uD56D\xB7\uB530\uB978 \uBCF4\uC815 \uD56D\uBAA9\uC740 \uCD5C\uC885 \uBCF4\uACE0\uC5D0 \uC801\uC5B4 \uBA54\uC778 \uC5D0\uC774\uC804\uD2B8\uAC00 \uAE30\uB85D\uD558\uAC8C \uD55C\uB2E4."
 ];
 var head = sid ? [sessionIdLine(sid)] : [];
 var topicMembers = null;
@@ -4534,12 +4666,14 @@ try {
     core = await mem.core();
     if (sid) {
       try {
-        const { rev, topic, memberIds } = await mem.sessionState(sid);
-        if (topic) {
-          head.push(fitTopicBlock(topic, 2500 - head.join(`
+        const { rev, topic, topics, memberIds } = await mem.sessionState(sid);
+        const active = topics ?? (topic ? [topic] : []);
+        if (active.length) {
+          head.push(formatTopicsBlock(active, false, 2500 - head.join(`
 `).length - 1));
-          topicMembers = memberIds;
         }
+        if (topics ? topics.some((t) => t.applied) : topic)
+          topicMembers = memberIds;
         if (input.agent_id)
           writeDelivered(docDir(), sid, input.agent_id, rev);
       } catch {}

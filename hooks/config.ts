@@ -25,7 +25,7 @@ export const BUNDLED = process.env.NUNCHI_BUNDLED === "1";
 /** 플러그인 루트. 번들에서는 import.meta.url이 이 모듈이 아니라 번들 파일(dist/<폴더>/<진입점>.js)을 가리킨다 */
 export const PLUGIN_ROOT = fileURLToPath(new URL(BUNDLED ? "../../" : "../", import.meta.url));
 /** 플러그인 버전 — MCP serverInfo·memory server 기동 정보 공용. .claude-plugin/plugin.json version과 함께 범프 */
-export const VERSION = "0.14.0";
+export const VERSION = "0.15.0";
 
 export interface NunchiConfig {
   /** true면 SessionStart 시 memory server(server.ts) 자동 시작 */
@@ -40,9 +40,15 @@ export interface NunchiConfig {
   /** ponytail(고정 강도 정책) 활성 시 보정 DB와 충돌하면 어느 쪽을 우선할지.
    *  null = 미결정 — SessionStart가 첫 충돌 시 사용자에게 질문하라는 지시를 주입한다 */
   "policy-priority": "nunchi" | "ponytail" | null;
+  /** 종료 점검: 서브에이전트에 작업을 이만큼 맡기면 편집 10회와 같게 보고 점검한다. 0 = 서브에이전트 호출을 작업으로 보지 않는다 */
+  "check-agent-calls": number;
+  /** 세션의 첫 작업 요청에 맞는 주제를 권장하고 사용자에게 묻는다. false면 서버가 후보를 계산하지 않는다 */
+  "topic-recommend": boolean;
 }
 
 export const DEFAULTS: NunchiConfig = {
+  "check-agent-calls": 4,
+  "topic-recommend": true,
   "auto-start": true,
   path: ".claude/nunchi",
   port: null,
@@ -136,6 +142,11 @@ export function loadConfig(projectDir: string): NunchiConfig {
         ? merged["external-address"].trim()
         : null,
     "policy-priority": normalizePriority(merged["policy-priority"]),
+    "check-agent-calls":
+      Number.isInteger(merged["check-agent-calls"]) && (merged["check-agent-calls"] as number) >= 0
+        ? (merged["check-agent-calls"] as number)
+        : DEFAULTS["check-agent-calls"],
+    "topic-recommend": merged["topic-recommend"] !== false, // 명시적 false만 꺼짐
   };
 }
 
@@ -199,11 +210,16 @@ const label = (r: MemoryEntryLite): string =>
     ? `권장·${r.kind === "method" ? "방법" : "강도"}`
     : SECTION_LABEL[r.section] ?? r.section;
 
+// 작업 기록의 신뢰도는 재확인 횟수다 — 숫자 대신 얼마나 믿고 따를지가 읽히게 쓴다.
+// 그 밖의 섹션은 "신뢰도 3+ = 코어" 의미와 묶여 있어 숫자를 그대로 둔다
+const trust = (r: MemoryEntryLite): string =>
+  r.section !== "task" ? `신뢰도${r.confidence}` : r.confidence <= 1 ? "미검증" : `재확인 ${r.confidence - 1}회`;
+
 export function formatMemoryEntries(rows: MemoryEntryLite[]): string {
   return rows
     .map(
       (r) =>
-        `- (#${r.id}) [${label(r)}·신뢰도${r.confidence}] ${r.area}: ${r.rule} (근거: ${r.evidence})`
+        `- (#${r.id}) [${label(r)}·${trust(r)}] ${r.area}: ${r.rule} (근거: ${r.evidence})`
     )
     .join("\n");
 }

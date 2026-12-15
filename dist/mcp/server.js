@@ -10590,7 +10590,9 @@ function loadConfig(projectDir) {
     path: typeof merged.path === "string" && merged.path.trim() ? merged.path.trim() : DEFAULTS.path,
     port: Number.isFinite(merged.port) ? merged.port : null,
     "external-address": typeof merged["external-address"] === "string" && merged["external-address"].trim() ? merged["external-address"].trim() : null,
-    "policy-priority": normalizePriority(merged["policy-priority"])
+    "policy-priority": normalizePriority(merged["policy-priority"]),
+    "check-agent-calls": Number.isInteger(merged["check-agent-calls"]) && merged["check-agent-calls"] >= 0 ? merged["check-agent-calls"] : DEFAULTS["check-agent-calls"],
+    "topic-recommend": merged["topic-recommend"] !== false
   };
 }
 function normalizePriority(v) {
@@ -10622,13 +10624,15 @@ function resolveDocPath(projectDir, cfg) {
   return join(resolveDocDir(projectDir, cfg), DOC_FILENAME);
 }
 function formatMemoryEntries(rows) {
-  return rows.map((r) => `- (#${r.id}) [${label(r)}\xB7\uC2E0\uB8B0\uB3C4${r.confidence}] ${r.area}: ${r.rule} (\uADFC\uAC70: ${r.evidence})`).join(`
+  return rows.map((r) => `- (#${r.id}) [${label(r)}\xB7${trust(r)}] ${r.area}: ${r.rule} (\uADFC\uAC70: ${r.evidence})`).join(`
 `);
 }
-var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.14.0", DEFAULTS, DOC_FILENAME = "calibration.md", SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section;
+var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.15.0", DEFAULTS, DOC_FILENAME = "calibration.md", SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section, trust = (r) => r.section !== "task" ? `\uC2E0\uB8B0\uB3C4${r.confidence}` : r.confidence <= 1 ? "\uBBF8\uAC80\uC99D" : `\uC7AC\uD655\uC778 ${r.confidence - 1}\uD68C`;
 var init_config = __esm(() => {
   PLUGIN_ROOT = fileURLToPath(new URL(BUNDLED ? "../../" : "../", import.meta.url));
   DEFAULTS = {
+    "check-agent-calls": 4,
+    "topic-recommend": true,
     "auto-start": true,
     path: ".claude/nunchi",
     port: null,
@@ -10647,7 +10651,7 @@ var init_config = __esm(() => {
 var claude;
 var init_claude_provider = __esm(() => {
   claude = {
-    argv: (model) => ["claude", "-p", "--model", model],
+    argv: (model) => ["claude", "-p", "--model", model, "--safe-mode", "--no-session-persistence", "--tools", ""],
     output: "stdout"
   };
 });
@@ -10803,12 +10807,18 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
         throw new Error(`[nunchi] memory server \uBBF8\uAE30\uB3D9 (port ${port}) \u2014 auto-start\uAC00 \uAEBC\uC838 \uC788\uC5B4 \uC2A4\uD3F0\uD558\uC9C0 \uC54A\uC74C`);
       }
       if (process.platform === "win32" && process.env.NUNCHI_NO_WINDOW !== "1") {
-        spawn("cmd", ["/d", "/s", "/c", `"start "Nunchi [${basename(projectDir)}]" bun "${SERVER_PATH}""`], {
-          env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir },
-          detached: true,
-          stdio: "ignore",
-          windowsVerbatimArguments: true
-        }).unref();
+        const title = `Nunchi [${basename(projectDir)}]`;
+        const env = { ...process.env, CLAUDE_PROJECT_DIR: projectDir };
+        if (Bun.which("wt") && !`${title}${projectDir}${SERVER_PATH}`.includes(";")) {
+          spawn("wt", ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH], { env, detached: true, stdio: "ignore" }).unref();
+        } else {
+          spawn("cmd", ["/d", "/s", "/c", `"start "${title}" bun "${SERVER_PATH}""`], {
+            env,
+            detached: true,
+            stdio: "ignore",
+            windowsVerbatimArguments: true
+          }).unref();
+        }
       } else {
         spawn("bun", [SERVER_PATH], {
           env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir },
@@ -10843,12 +10853,30 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
     return res;
   };
   const ws = (ev, payload) => req(ev, payload, 1500);
+  let topicTags = null;
+  const requireTopicTags = async () => {
+    if (topicTags === null) {
+      try {
+        const r = await s.timeout(2000).emitWithAck("mem:info");
+        topicTags = r?.ok === true && r.topicTags === true;
+      } catch {}
+    }
+    if (!topicTags)
+      throw new Error("memory server\uAC00 \uAD6C\uBC84\uC804\uC774\uB2E4 \u2014 \uC11C\uBC84\uB97C \uC885\uB8CC\uD55C \uB4A4 \uB2E4\uC2DC \uC2DC\uC791\uD55C\uB2E4");
+  };
   return {
     doc: async () => (await req("mem:doc")).doc ?? null,
     add: async (e) => (await req("mem:add", e)).id,
+    record: async (e) => {
+      if (e.topics !== undefined || e.newTopics !== undefined)
+        await requireTopicTags();
+      const r = await req("mem:add", e);
+      return { id: r.id, similar: r.similar ?? [], ...r.tagged && { tagged: r.tagged }, ...r.active && { active: r.active } };
+    },
     update: async (id, fields) => (await req("mem:update", { id, ...fields })).updated,
     remove: async (id) => (await req("mem:remove", { id })).removed,
     promote: async (sources, e) => (await req("mem:promote", { ...e, sources })).id,
+    promoteInto: async (sources, target) => (await req("mem:promote", { sources, into: target })).updated,
     link: async (id, refs) => (await req("mem:update", { id, link: refs })).updated,
     tree: async (id) => (await req("mem:tree", { id })).tree ?? null,
     exportEvents: async () => {
@@ -10860,19 +10888,32 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
     core: async () => (await req("mem:core")).rows,
     stamp: async () => (await req("mem:stamp")).stamp ?? null,
     topics: async () => (await ws("ws:board")).topics,
-    createTopic: async (t) => (await ws("ws:topic:create", t)).id,
+    topicMemberIds: async (topicId) => (await ws("ws:topic", { id: topicId })).members.map((m) => m.id),
+    createTopic: async (t) => {
+      if (t.parentId != null)
+        await requireTopicTags();
+      return (await ws("ws:topic:create", t)).id;
+    },
     linkTopic: async (topicId, memoryIds) => (await ws("ws:topic:link", { topicId, memoryIds })).count,
     unlinkTopic: async (topicId, memoryIds) => (await ws("ws:topic:unlink", { topicId, memoryIds })).count,
     topicByName: async (name) => (await ws("ws:board")).topics.find((t) => t.name === name.trim()) ?? null,
-    registerSession: async (p) => ({ created: Boolean((await ws("ws:session:register", p)).created) }),
+    registerSession: async (p) => {
+      const r = await ws("ws:session:register", p);
+      return { created: Boolean(r.created), ...r.recommend && { recommend: r.recommend } };
+    },
     endSession: async (sessionId) => void await ws("ws:session:end", { sessionId }),
     setSessionTopic: async (sessionId, topicId) => {
-      const { rev, topic } = await ws("ws:session:set", { sessionId, topicId });
-      return { rev, topic };
+      const { rev, topic, topics } = await ws("ws:session:set", { sessionId, topicId });
+      return { rev, topic, topics };
+    },
+    setSessionTopics: async (sessionId, p) => {
+      await requireTopicTags();
+      const { rev, topic, topics, recommendOff } = await ws("ws:session:set", { sessionId, ...p });
+      return { rev, topic, topics, recommendOff };
     },
     sessionState: async (sessionId) => {
-      const { rev, topic, memberIds } = await ws("ws:session", { sessionId });
-      return { rev, topic, memberIds };
+      const { rev, topic, topics, memberIds, recommendOff } = await ws("ws:session", { sessionId });
+      return { rev, topic, topics, memberIds, recommendOff };
     },
     shutdown: async () => {
       const gone = new Promise((resolve) => {
@@ -10908,7 +10949,7 @@ var init_client = __esm(() => {
       super([
         `[nunchi] port ${port}\uC758 memory server\uB294 \uC774 \uD504\uB85C\uC81D\uD2B8 \uC18C\uC720\uAC00 \uC544\uB2D8`,
         `(\uC11C\uBC84: ${serverDir ?? "\uC2DD\uBCC4 \uBD88\uAC00 \u2014 \uAD6C\uBC84\uC804 \uC11C\uBC84"}, \uAE30\uB300: ${expectedDir}).`,
-        `\uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC54C\uB9B4 \uAC83: \uC81C\uBAA9\uC774 "Nunchi [...]"\uC778 \uD574\uB2F9 memory server \uCC3D\uC744 \uB2EB\uACE0 \uC138\uC158\uC744 \uB2E4\uC2DC \uC2DC\uC791\uD558\uAC70\uB098,`,
+        `\uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC54C\uB9B4 \uAC83: \uC81C\uBAA9\uC774 "Nunchi [...]"\uC778 \uD574\uB2F9 memory server \uD0ED(\uB610\uB294 \uCC3D)\uC744 \uB2EB\uACE0 \uC138\uC158\uC744 \uB2E4\uC2DC \uC2DC\uC791\uD558\uAC70\uB098,`,
         `\uC774 \uD504\uB85C\uC81D\uD2B8 .claude/nunchi.json\uC758 "port"\uC5D0 \uB2E4\uB978 \uD3EC\uD2B8 \uBC88\uD638\uB97C \uC9C0\uC815\uD558\uBA74 \uB2E4\uC74C \uC138\uC158\uBD80\uD130 \uD574\uACB0\uB41C\uB2E4.`
       ].join(" "));
       this.port = port;
@@ -23524,96 +23565,57 @@ class StdioServerTransport {
 
 // mcp/server.ts
 init_client();
+
+// memory/tokens.ts
+var JOSA = /(\uC5D0\uC11C|\uC73C\uB85C|\uC5D0\uAC8C|\uAE4C\uC9C0|\uBD80\uD130|\uCC98\uB7FC|\uBCF4\uB2E4|\uD55C\uD14C|\uC774\uB098|\uC774\uB791|\uD558\uACE0|[\uC740\uB294\uC774\uAC00\uC744\uB97C\uC758\uC5D0\uB3C4\uB9CC\uC640\uACFC\uB85C\uB791])$/;
+var stem = (w) => {
+  const s = w.replace(JOSA, "");
+  return s !== w && [...s].length >= 2 ? s : w;
+};
+var STOP_KO = new Set(("\uC5D0\uC11C \uC73C\uB85C \uC5D0\uAC8C \uAE4C\uC9C0 \uBD80\uD130 \uCC98\uB7FC \uBCF4\uB2E4 \uD558\uACE0 \uAC19\uC740 \uAC19\uC774 \uC54A\uB294 \uC54A\uC740 \uC54A\uACE0 \uC544\uB2C8\uB77C \uC544\uB2C8\uACE0 \uD558\uB294 \uD558\uAC8C \uD574\uC11C \uD574\uC918 \uD574\uC8FC\uC138\uC694 \uD558\uC790 \uD560\uB798 " + "\uC2F6\uC5B4 \uC2F6\uB2E4 \uC788\uB294 \uC788\uB2E4 \uC5C6\uB294 \uC5C6\uB2E4 \uC774\uB7F0 \uADF8\uB7F0 \uC800\uB7F0 \uC5B4\uB5A4 \uC774\uAC83 \uADF8\uAC83 \uC9C0\uAE08 \uD604\uC7AC \uC774\uBC88 \uC774\uC804 \uB2E4\uC74C \uBAA8\uB450 \uC804\uBD80 \uC804\uCCB4 \uC804\uCCB4\uC801 \uC5EC\uC804\uD788 " + "\uADF8\uB798\uC11C \uADF8\uB9AC\uACE0 \uADF8\uB7F0\uB370 \uD558\uC9C0\uB9CC \uB610\uB294 \uD639\uC740 \uD2B9\uD788 \uB2E4\uB978 \uC815\uB3C4 \uB0B4\uAC00 \uC6B0\uB9AC \uC774\uC81C \uC880 \uB354 \uC798 \uB2E4\uC2DC \uBC14\uB85C \uADF8\uB0E5 \uADF8\uB300\uB85C \uAC00\uB2A5 \uAC00\uB2A5\uD560\uAE4C " + "\uB300\uD55C \uC704\uD55C \uD1B5\uD574 \uAD00\uB828 \uACBD\uC6B0 \uBD80\uBD84").split(" "));
+var ASCII = /^[\x00-\x7f]+$/;
+function stripHandoff(typed) {
+  if (!/^Background \(from the session that started this one\):/.test(typed))
+    return typed;
+  return typed.replace(/^.*\n?/, "").replace(/^Task:[ \t]*$/m, " ").split(/\nShared notes folder for this group of sessions/)[0].trim();
+}
+function promptTokens(prompt, max = 8) {
+  const text = prompt.replace(/https?:\/\/\S+/g, " ").replace(/[A-Za-z]:[\\/][^\s`'")\]]*/g, " ");
+  return [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2))].filter((t) => {
+    const s = stem(t);
+    if (STOP_KO.has(s) || STOP_KO.has(t))
+      return false;
+    return !ASCII.test(s) || s.length >= 4 || /^[A-Za-z]{2,3}$/.test(s);
+  }).sort((a, b) => +/^[A-Za-z]{3}$/.test(a) - +/^[A-Za-z]{3}$/.test(b)).slice(0, max);
+}
+var words = (s) => new Set(promptTokens(s, Infinity).map((w) => stem(w).toLowerCase()));
+function similarNames(name, candidates, max = 5) {
+  const flat = (s) => s.replace(/\s+/g, "").toLowerCase();
+  const key = flat(name);
+  const mine = words(name);
+  if (!key)
+    return [];
+  return candidates.filter((n) => flat(n).includes(key) || key.includes(flat(n)) || [...words(n)].some((w) => mine.has(w))).slice(0, max);
+}
+var WORDING = /(\uD45C\uD604|\uBB38\uAD6C|\uB9D0\uD22C|\uBB38\uC7A5|\uC5B4\uD718|\uB2E8\uC5B4)\S*\s.*?(\uBC14\uAFD4|\uBC14\uAFB8|\uAC1C\uC120|\uACE0\uCCD0|\uB2E4\uB4EC|\uAC80\uC218|\uC81C\uAC70|\uC54C\uB9DE)/s;
+var APPROVAL = new Set("\uB124 \uC608 \uC751 \uADF8\uB798 \uC88B\uC544 \uC88B\uC544\uC694 \uC624\uCF00\uC774 ok okay yes \uC2B9\uC778 \uC9C4\uD589 \uD655\uC815 \uC815\uC0C1 \uACC4\uC18D \uC2DC\uC791 \uD638\uCD9C \uC9C8\uBB38 \uB3C4\uAD6C \uC9C8\uBB38\uB3C4\uAD6C \uACC4\uD68D \uC218\uB9BD \uC791\uC131 \uC124\uACC4 \uC774\uB300\uB85C \uD558\uB418 \uC54C\uACA0\uC5B4 \uB9DE\uC544".split(" "));
+function skipsSearch(prompt) {
+  const n = [...prompt].length;
+  if (n <= 150 && WORDING.test(prompt))
+    return true;
+  return n <= 20 && promptTokens(prompt, Infinity).every((w) => APPROVAL.has(w.replace(/(\uC73C\uB85C|\uB85C|\uC744|\uB97C|\uC740|\uB294|\uC774|\uAC00)$/, "")));
+}
+
+// mcp/server.ts
 init_config();
 
 // hooks/topic.ts
 init_config();
-import { isAbsolute as isAbsolute2, resolve as resolve2 } from "path";
-var CORE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 '\uBC8C\uC8FC\uB294 \uAC83'\xB7'\uAD8C\uC7A5(\uBC29\uBC95)' \uC2E0\uB8B0\uB3C4 \uB192\uC74C(3+). \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
-var CORE_OUTSIDE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 \uC8FC\uC81C \uBC16, \uC804\uBB38\uC740 nunchi_list(ids)\uB85C \uC870\uD68C. \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
-var TOPIC_LIST_MAX = 20;
-var TOPIC_CLEARED = "[nunchi] \uD604\uC7AC \uC8FC\uC81C \uC5C6\uC74C \u2014 \uC774\uC804\uC5D0 \uC8FC\uC785\uB41C \uC8FC\uC81C \uBE14\uB85D\uC740 \uBB34\uD6A8";
-function sessionIdLine(sid) {
-  return `[nunchi] \uC774 \uC138\uC158 id: ${sid} \u2014 nunchi_topic\xB7nunchi_record\xB7nunchi_update\xB7nunchi_search \uD638\uCD9C \uC2DC session_id\uB85C \uB118\uAE34\uB2E4`;
-}
-function formatTopicList(topics, max = TOPIC_LIST_MAX) {
-  const lines = [];
-  if (topics.length) {
-    lines.push("[nunchi] \uC8FC\uC81C \uBAA9\uB85D:");
-    const shown = topics.slice(0, max);
-    for (const t of shown)
-      lines.push(t.description ? `- ${t.name} \u2014 ${t.description}` : `- ${t.name}`);
-    if (topics.length > shown.length)
-      lines.push(`- \uC678 ${topics.length - shown.length}\uAC1C \u2014 \uC804\uCCB4\uB294 nunchi_topic(list)`);
-  }
-  lines.push("[nunchi] \uC791\uC5C5\uC744 \uC2DC\uC791\uD560 \uB54C \uB9DE\uB294 \uC8FC\uC81C\uAC00 \uC788\uC73C\uBA74 nunchi_topic(set)\uC73C\uB85C \uC124\uC815\uD55C\uB2E4. \uC0AC\uC6A9\uC790\uAC00 \uC8FC\uC81C \uBCC0\uACBD\uC744 \uC694\uCCAD\uD558\uBA74(`/nunchi:topic`, \uC790\uC5F0\uC5B4) \uB530\uB978\uB2E4. \uC791\uC5C5\uACF5\uAC04 \uBC16 \uD30C\uC77C\uC744 \uACE0\uCCD0\uC57C \uD558\uBA74 \uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC54C\uB9B0\uB2E4.");
-  return lines.join(`
-`);
-}
-function formatTopicBlock(t, changed = false, maxAreas = Infinity) {
-  const lines = [];
-  if (changed)
-    lines.push("[nunchi] \uC8FC\uC81C \uC815\uBCF4\uAC00 \uAC31\uC2E0\uB428");
-  lines.push(`[nunchi] \uD604\uC7AC \uC8FC\uC81C: ${t.name}${t.description ? ` \u2014 ${t.description}` : ""}`);
-  lines.push(t.folders.length ? `\uC791\uC5C5\uACF5\uAC04: ${t.folders.join(", ")} \u2014 \uC774 \uD3F4\uB354\uB4E4 \uC548\uC5D0\uC11C \uC791\uC5C5\uD55C\uB2E4` : "\uC791\uC5C5\uACF5\uAC04: (\uC9C0\uC815 \uC5C6\uC74C)");
-  if (t.areas.length) {
-    lines.push("\uC8FC\uC81C \uD575\uC2EC \uC601\uC5ED(\uC8FC\uC81C \uC2E0\uB8B0\uB3C4 3+, \uC804\uBB38\uC740 nunchi_list(ids)\uB85C \uC870\uD68C):");
-    const shown = t.areas.slice(0, maxAreas);
-    for (const a of shown)
-      lines.push(`- #${a.id} ${a.area}`);
-    if (t.areas.length > shown.length)
-      lines.push(`- \uC678 ${t.areas.length - shown.length}\uAC1C`);
-  }
-  return lines.join(`
-`);
-}
-function fitTopicBlock(t, budget) {
-  let n = t.areas.length;
-  let block = formatTopicBlock(t, false, n);
-  while (n > 0 && block.length > budget)
-    block = formatTopicBlock(t, false, --n);
-  return block;
-}
-function formatCoreBlock(core, memberIds) {
-  if (!core.length)
-    return "";
-  if (memberIds === null)
-    return `${CORE_HEADING}
-${formatMemoryEntries(core)}`;
-  const ids = new Set(memberIds);
-  const inside = core.filter((r) => ids.has(r.id));
-  const outside = core.filter((r) => !ids.has(r.id));
-  const blocks = [];
-  if (inside.length)
-    blocks.push(`${CORE_HEADING}
-${formatMemoryEntries(inside)}`);
-  if (outside.length)
-    blocks.push(`${CORE_OUTSIDE_HEADING}
-${outside.map((r) => `- #${r.id} \xB7 ${r.area}`).join(`
-`)}`);
-  return blocks.join(`
-
-`);
-}
-function norm(projectDir, p) {
-  const slashed = p.replace(/\\/g, "/");
-  const abs = isAbsolute2(slashed) ? resolve2(slashed) : resolve2(projectDir, slashed);
-  const out = abs.replace(/\\/g, "/");
-  return process.platform === "win32" ? out.toLowerCase() : out;
-}
-function inWorkspace(projectDir, folders, filePath) {
-  if (!folders.length)
-    return true;
-  const file = norm(projectDir, filePath);
-  return folders.some((f) => {
-    const folder = norm(projectDir, f);
-    return file === folder || file.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
-  });
-}
 
 // memory/session-state.ts
 import { mkdirSync as mkdirSync2, readFileSync as readFileSync4, readdirSync, renameSync, rmSync, writeFileSync as writeFileSync2 } from "fs";
 import { dirname as dirname2, join as join4 } from "path";
+var TOPIC_AREA_MAX = 30;
 function sessionsDir(docDir) {
   return join4(docDir, "sessions");
 }
@@ -23662,6 +23664,24 @@ function writeDelivered(docDir, sid, agentId, rev) {
   if (name)
     writeAtomic(join4(sessionsDir(docDir), name), String(rev));
 }
+function readInjected(docDir, sid) {
+  if (!SAFE_ID.test(sid))
+    return {};
+  try {
+    const m = JSON.parse(readFileSync4(join4(sessionsDir(docDir), `${sid}.injected`), "utf8"));
+    return m && typeof m === "object" ? m : {};
+  } catch {
+    return {};
+  }
+}
+function writeInjected(docDir, sid, m) {
+  if (SAFE_ID.test(sid))
+    writeAtomic(join4(sessionsDir(docDir), `${sid}.injected`), JSON.stringify(m));
+}
+function clearInjected(docDir, sid) {
+  if (SAFE_ID.test(sid))
+    rmSync(join4(sessionsDir(docDir), `${sid}.injected`), { force: true });
+}
 function removeSessionFiles(docDir, sid) {
   if (!SAFE_ID.test(sid))
     return;
@@ -23675,6 +23695,161 @@ function removeSessionFiles(docDir, sid) {
   for (const n of names)
     if (n.startsWith(`${sid}.`))
       rmSync(join4(dir, n), { force: true });
+}
+
+// memory/paths.ts
+import { isAbsolute as isAbsolute2, resolve as resolve2 } from "path";
+function norm(projectDir, p) {
+  const slashed = p.replace(/\\/g, "/");
+  const abs = isAbsolute2(slashed) ? resolve2(slashed) : resolve2(projectDir, slashed);
+  const out = abs.replace(/\\/g, "/");
+  return process.platform === "win32" ? out.toLowerCase() : out;
+}
+function inWorkspace(projectDir, folders, filePath) {
+  if (!folders.length)
+    return true;
+  const file = norm(projectDir, filePath);
+  return folders.some((f) => {
+    const folder = norm(projectDir, f);
+    return file === folder || file.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
+  });
+}
+
+// hooks/topic.ts
+var CORE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 '\uBC8C\uC8FC\uB294 \uAC83'\xB7'\uAD8C\uC7A5(\uBC29\uBC95)' \uC2E0\uB8B0\uB3C4 \uB192\uC74C(3+). \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
+var CORE_OUTSIDE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 \uC8FC\uC81C \uBC16, \uC804\uBB38\uC740 nunchi_list(ids)\uB85C \uC870\uD68C. \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
+var TOPIC_LIST_MAX = 20;
+var TOPIC_CLEARED = "[nunchi] \uD604\uC7AC \uC8FC\uC81C \uC5C6\uC74C \u2014 \uC774\uC804\uC5D0 \uC8FC\uC785\uB41C \uC8FC\uC81C \uBE14\uB85D\uC740 \uBB34\uD6A8";
+var RECOMMEND_OFF = "[nunchi] \uAD8C\uC7A5 \uC9C8\uBB38 \uAEBC\uC9D0 \u2014 \uC8FC\uC81C\uAC00 \uBC14\uB00C\uC5B4\uB3C4 \uB2E4\uC2DC \uBB3B\uC9C0 \uC54A\uB294\uB2E4";
+var UNATTENDED = "\uC0AC\uC6A9\uC790\uAC00 \uC9C0\uCF1C\uBCF4\uC9C0 \uC54A\uB294 \uC2E4\uD589\uC774\uBA74 ask\uB97C \uBD80\uB974\uC9C0 \uC54A\uACE0 1\uBC88 \uAE30\uC874 \uC8FC\uC81C\uB97C nunchi_topic(set)\uC73C\uB85C \uC801\uC6A9\uD55C \uB4A4 \uBCF4\uACE0\uC5D0 \uC801\uB294\uB2E4. \uAE30\uC874 \uD6C4\uBCF4\uAC00 \uC5C6\uC73C\uBA74 \uC8FC\uC81C \uC5C6\uC774 \uC9C4\uD589\uD55C\uB2E4.";
+function sessionIdLine(sid) {
+  return `[nunchi] \uC774 \uC138\uC158 id: ${sid} \u2014 nunchi_topic\xB7nunchi_record\xB7nunchi_update\xB7nunchi_search \uD638\uCD9C \uC2DC session_id\uB85C \uB118\uAE34\uB2E4`;
+}
+function formatTopicList(topics, max = TOPIC_LIST_MAX) {
+  const lines = [];
+  if (topics.length) {
+    lines.push("[nunchi] \uC8FC\uC81C \uBAA9\uB85D:");
+    const shown = topics.slice(0, max);
+    for (const t of shown)
+      lines.push(t.description ? `- ${t.name} \u2014 ${t.description}` : `- ${t.name}`);
+    if (topics.length > shown.length)
+      lines.push(`- \uC678 ${topics.length - shown.length}\uAC1C \u2014 \uC804\uCCB4\uB294 nunchi_topic(list)`);
+  }
+  lines.push("[nunchi] \uC8FC\uC81C\uB294 \uAD8C\uC7A5 \uBE14\uB85D\uC774 \uB098\uC624\uBA74 nunchi_topic(ask)\uB85C \uC0AC\uC6A9\uC790\uC5D0\uAC8C \uBB3C\uC5B4 \uC801\uC6A9\uD55C\uB2E4. \uC791\uC5C5 \uC8FC\uC81C\uAC00 \uD06C\uAC8C \uBC14\uB00C\uBA74 nunchi_topic(list)\uC5D0\uC11C \uD6C4\uBCF4\uB97C \uACE8\uB77C \uAC19\uC740 \uBC29\uC2DD\uC73C\uB85C \uB2E4\uC2DC \uBB3B\uB294\uB2E4. \uC0AC\uC6A9\uC790\uAC00 \uACE0\uB974\uAC70\uB098 \uC694\uCCAD\uD558\uC9C0 \uC54A\uC740 \uC8FC\uC81C\uB294 \uC2A4\uC2A4\uB85C \uC801\uC6A9\uD558\uC9C0 \uC54A\uB294\uB2E4(\uC0AC\uC6A9\uC790\uAC00 \uC9C0\uCF1C\uBCF4\uC9C0 \uC54A\uB294 \uC2E4\uD589\uC5D0\uC11C \uAD8C\uC7A5 1\uBC88\uC744 \uC801\uC6A9\uD558\uB294 \uAC83\uC740 \uC608\uC678). \uC0AC\uC6A9\uC790\uAC00 \uC8FC\uC81C \uBCC0\uACBD\uC744 \uC694\uCCAD\uD558\uBA74(`/nunchi:topic`, \uC790\uC5F0\uC5B4) nunchi_topic(set)\uC73C\uB85C \uB530\uB978\uB2E4. \uAE30\uB85D\uD560 \uB54C \uB9DE\uB294 \uC8FC\uC81C\uB97C nunchi_record\uC758 topics\uB85C \uD0DC\uADF8\uD55C\uB2E4.");
+  return lines.join(`
+`);
+}
+function formatRecommendBlock(sid, topics) {
+  const n = topics.length;
+  const lines = n ? [
+    `[nunchi] \uAD8C\uC7A5 \uC8FC\uC81C (\uAE30\uC874 ${n}\uAC1C):`,
+    ...topics.map((t, i) => `${i + 1}. ${t.name}${t.description ? ` \u2014 ${t.description}` : ""} (\uADFC\uAC70: ${t.reasons.join(", ")})`)
+  ] : ["[nunchi] \uAD8C\uC7A5 \uC8FC\uC81C: \uB9DE\uB294 \uAE30\uC874 \uC8FC\uC81C\uAC00 \uC5C6\uB2E4"];
+  const args = [`session_id: "${sid}"`, ...n ? ["names: [\uC704 \uC8FC\uC81C \uC774\uB984]"] : [], ...n < 3 ? ["proposals: [{name, description}]"] : []];
+  lines.push(`\uC791\uC5C5\uC744 \uC2DC\uC791\uD558\uAE30 \uC804\uC5D0 nunchi_topic(action: "ask", ${args.join(", ")})\uB97C \uD638\uCD9C\uD55C\uB2E4.${n < 3 ? "" : " proposals \uC5C6\uC774 \uD638\uCD9C\uD55C\uB2E4."}`);
+  if (n < 3)
+    lines.push(`proposals\uC5D0\uB294 \uC774 \uC694\uCCAD\uC5D0 \uB9DE\uB294 \uC0C8 \uC8FC\uC81C\uB97C ${["1\u20133", "1\u20132", "1"][n]}\uAC1C \uB123\uB294\uB2E4(\uAE30\uC874 \uC8FC\uC81C\uC640 \uACB9\uCE58\uC9C0 \uC54A\uAC8C).`);
+  lines.push("\uB3C4\uAD6C\uAC00 \uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC9C1\uC811 \uBB3B\uACE0 \uACE0\uB978 \uC8FC\uC81C\uB97C \uC801\uC6A9\uD55C\uB2E4. \uADF8 \uB4A4\uC758 \uCC98\uB9AC\uB294 \uB3C4\uAD6C \uC751\uB2F5\uC744 \uB530\uB978\uB2E4.", UNATTENDED, "\uC774\uD6C4 \uC791\uC5C5 \uC8FC\uC81C\uAC00 \uD06C\uAC8C \uBC14\uB00C\uBA74 nunchi_topic(list)\uC5D0\uC11C \uD6C4\uBCF4\uB97C \uACE8\uB77C \uAC19\uC740 \uBC29\uC2DD\uC73C\uB85C \uB2E4\uC2DC \uD638\uCD9C\uD55C\uB2E4.");
+  return lines.join(`
+`);
+}
+var CHANGED_LINE = "[nunchi] \uC8FC\uC81C \uC815\uBCF4\uAC00 \uAC31\uC2E0\uB428";
+var AREA_HEADING = "\uC8FC\uC81C \uD575\uC2EC \uC601\uC5ED(\uC8FC\uC81C \uC2E0\uB8B0\uB3C4\uC21C, \uC804\uBB38\uC740 nunchi_list(ids)\uB85C \uC870\uD68C):";
+var MULTI_HEADING = "[nunchi] \uC801\uC6A9 \uC911\uC778 \uC8FC\uC81C (\uB113\uC740 \uAC83 \u2192 \uC881\uC740 \uAC83. \uADDC\uCE59\uC774 \uCDA9\uB3CC\uD558\uBA74 \uC881\uC740 \uC8FC\uC81C\uB97C \uB530\uB978\uB2E4):";
+var nameOf = (t) => `${t.name}${t.isDefault ? " (\uAE30\uBCF8)" : ""}`;
+function formatTopicBlock(t, changed = false, maxAreas = Infinity) {
+  const lines = [];
+  if (changed)
+    lines.push(CHANGED_LINE);
+  lines.push(`[nunchi] \uD604\uC7AC \uC8FC\uC81C: ${nameOf(t)}${t.description ? ` \u2014 ${t.description}` : ""}`);
+  if (t.folders.length)
+    lines.push(`\uCC38\uC870 \uD3F4\uB354: ${t.folders.join(", ")}`);
+  if (t.areas.length) {
+    lines.push(AREA_HEADING);
+    const shown = t.areas.slice(0, maxAreas);
+    for (const a of shown)
+      lines.push(`- #${a.id} ${a.area}`);
+    if (t.areas.length > shown.length)
+      lines.push(`- \uC678 ${t.areas.length - shown.length}\uAC1C`);
+  }
+  return lines.join(`
+`);
+}
+function fitTopicBlock(t, budget, changed = false) {
+  let n = t.areas.length;
+  let block = formatTopicBlock(t, changed, n);
+  while (n > 0 && block.length > budget)
+    block = formatTopicBlock(t, changed, --n);
+  return block;
+}
+function formatTopicsBlock(topics, changed = false, budget = Infinity) {
+  if (!topics.length)
+    return TOPIC_CLEARED;
+  if (topics.length === 1 && topics[0].parentId == null)
+    return fitTopicBlock(topics[0], budget, changed);
+  const ids = new Set(topics.map((t) => t.id));
+  const tree = [];
+  const visit = (pid) => topics.filter((t) => (t.parentId != null && ids.has(t.parentId) ? t.parentId : null) === pid).forEach((t) => {
+    tree.push(t);
+    visit(t.id);
+  });
+  visit(null);
+  const seen = new Set;
+  const areas = [];
+  for (const t of [...topics].sort((a, b) => (b.depth ?? 1) - (a.depth ?? 1)))
+    for (const a of t.areas)
+      if (!seen.has(a.id)) {
+        seen.add(a.id);
+        areas.push(`- #${a.id} ${a.area} (${t.name})`);
+      }
+  const broad = topics.map((t) => t.id);
+  const render = (n, noDesc, noFolders) => {
+    const cut = (k) => new Set(broad.slice(0, k));
+    const [d, f] = [cut(noDesc), cut(noFolders)];
+    const lines = changed ? [CHANGED_LINE, MULTI_HEADING] : [MULTI_HEADING];
+    for (const t of tree) {
+      const desc = t.description && !d.has(t.id) ? ` \u2014 ${t.description}` : "";
+      const folders = t.folders.length && !f.has(t.id) ? ` \xB7 \uCC38\uC870 \uD3F4\uB354: ${t.folders.join(", ")}` : "";
+      lines.push(`${"  ".repeat(Math.max(0, (t.depth ?? 1) - 1))}- ${nameOf(t)}${desc}${folders}`);
+    }
+    if (areas.length) {
+      lines.push(AREA_HEADING, ...areas.slice(0, n));
+      if (areas.length > n)
+        lines.push(`- \uC678 ${areas.length - n}\uAC1C`);
+    }
+    return lines.join(`
+`);
+  };
+  let [n, d, f] = [Math.min(areas.length, TOPIC_AREA_MAX), 0, 0];
+  let block = render(n, d, f);
+  while (block.length > budget && n > 0)
+    block = render(--n, d, f);
+  while (block.length > budget && d < broad.length)
+    block = render(n, ++d, f);
+  while (block.length > budget && f < broad.length)
+    block = render(n, d, ++f);
+  return block;
+}
+function formatCoreBlock(core, memberIds) {
+  if (!core.length)
+    return "";
+  if (memberIds === null)
+    return `${CORE_HEADING}
+${formatMemoryEntries(core)}`;
+  const ids = new Set(memberIds);
+  const inside = core.filter((r) => ids.has(r.id));
+  const outside = core.filter((r) => !ids.has(r.id));
+  const blocks = [];
+  if (inside.length)
+    blocks.push(`${CORE_HEADING}
+${formatMemoryEntries(inside)}`);
+  if (outside.length)
+    blocks.push(`${CORE_OUTSIDE_HEADING}
+${outside.map((r) => `- #${r.id} \xB7 ${r.area}`).join(`
+`)}`);
+  return blocks.join(`
+
+`);
 }
 
 // mcp/server.ts
@@ -23702,33 +23877,57 @@ var fail = (e) => ({
   content: [{ type: "text", text: String(e) }],
   isError: true
 });
-var section = enumType(["punish", "recommend", "env", "task", "observe"]).describe("punish=\uBC8C\uC8FC\uB294 \uAC83(\uBC18\uB4DC\uC2DC \uD55C\uB2E4), recommend=\uAD8C\uC7A5(\uC774\uB807\uAC8C \uD55C\uB2E4 \u2014 kind\uB85C \uAC15\uB3C4 \uAD8C\uACE0\xB7\uBC29\uBC95 \uAE30\uB85D \uAD6C\uBD84), env=\uD658\uACBD \uD2B9\uC774\uC0AC\uD56D, task=\uC791\uC5C5 \uAE30\uB85D(\uC644\uACB0 \uC791\uC5C5 \uD50C\uB808\uC774\uBD81), observe=\uAD00\uCC30(\uD655\uC2E0 \uC5C6\uB294 \uC608\uCE21 \uC5B4\uAE0B\uB0A8 \uC758\uC2EC \uC2E0\uD638 \u2014 \uC790\uB3D9 \uD68C\uC218 \uC81C\uC678, \uBC18\uBCF5 \uD655\uC778 \uC2DC update action: promote\uB85C \uC2B9\uACA9)");
+var section = enumType(["punish", "recommend", "env", "task", "observe"]).describe("punish=\uBC8C\uC8FC\uB294 \uAC83(\uBC18\uB4DC\uC2DC \uD55C\uB2E4), recommend=\uAD8C\uC7A5(\uC774\uB807\uAC8C \uD55C\uB2E4 \u2014 kind\uB85C \uAC15\uB3C4 \uAD8C\uACE0\xB7\uBC29\uBC95 \uAE30\uB85D \uAD6C\uBD84), env=\uD658\uACBD \uD2B9\uC774\uC0AC\uD56D, task=\uC791\uC5C5 \uAE30\uB85D(\uC644\uACB0 \uC791\uC5C5 \uD50C\uB808\uC774\uBD81), observe=\uAD00\uCC30(\uAC80\uC99D\uB418\uC9C0 \uC54A\uC740 \uD310\uB2E8 \uC5B4\uAE0B\uB0A8 \uC758\uC2EC \uC2E0\uD638 \u2014 \uC790\uB3D9 \uBD88\uB7EC\uC624\uAE30 \uC81C\uC678, \uBC18\uBCF5 \uD655\uC778 \uC2DC update action: promote\uB85C \uC2B9\uACA9)");
 var area = stringType().max(100).describe('"[\uC601\uC5ED: \uC9E7\uC740 \uC0C1\uD669 \uC11C\uC220]" \uD615\uC2DD, 100\uC790 \uC774\uB0B4');
 var rule = stringType().max(500).describe("\uBB34\uC5C7\uC744 \uD55C\uB2E4 / \uC774 \uC218\uC900\uC73C\uB85C \uD55C\uB2E4 \u2014 500\uC790 \uC774\uB0B4");
-var kind = enumType(["level", "method"]).describe("section: recommend\uC77C \uB54C \uD544\uC218\uB85C \uACE0\uB978\uB2E4 \u2014 level=\uAC15\uB3C4 \uAD8C\uACE0(\uACFC\uC789\uC774\uC5C8\uC74C: \uC774 \uC0C1\uD669\uC5D0\uC120 \uC774 \uC218\uC900\uC73C\uB85C \uD55C\uB2E4), method=\uBC29\uBC95 \uAE30\uB85D(\uC608\uCE21\uBCF4\uB2E4 \uACB0\uACFC\uAC00 \uC88B\uC558\uB358 \uC811\uADFC\xB7\uC0AC\uC6A9\uC790\uAC00 \uC88B\uB2E4\uACE0 \uD55C \uBC29\uC2DD: \uC774\uB807\uAC8C \uD55C\uB2E4)");
+var kind = enumType(["level", "method"]).describe("section: recommend\uC77C \uB54C \uD544\uC218\uB85C \uACE0\uB978\uB2E4 \u2014 level=\uAC15\uB3C4 \uAD8C\uACE0(\uACFC\uC789\uC774\uC5C8\uC74C: \uC774 \uC0C1\uD669\uC5D0\uC120 \uC774 \uC218\uC900\uC73C\uB85C \uD55C\uB2E4), method=\uBC29\uBC95 \uAE30\uB85D(\uD310\uB2E8\uBCF4\uB2E4 \uACB0\uACFC\uAC00 \uC88B\uC558\uB358 \uC811\uADFC\xB7\uC0AC\uC6A9\uC790\uAC00 \uC88B\uB2E4\uACE0 \uD55C \uBC29\uC2DD: \uC774\uB807\uAC8C \uD55C\uB2E4)");
 var evidence = stringType().max(200).describe("YYYY-MM-DD \uC2E4\uC81C\uB85C \uC788\uC5C8\uB358 \uC77C 1\uC904 \u2014 200\uC790 \uC774\uB0B4");
-var session_id = stringType().optional().describe("SessionStart\uAC00 \uC8FC\uC785\uD55C \uC774 \uC138\uC158 id \u2014 \uC8FC\uC81C \uC790\uB3D9 \uC18C\uC18D\xB7\uC8FC\uC81C \uC2E0\uB8B0\uB3C4\xB7\uC8FC\uC81C \uC6B0\uC120 \uAC80\uC0C9\uC5D0 \uC4F0\uC778\uB2E4");
+var keywords = stringType().max(300).optional().describe("\uAC80\uC0C9 \uD0A4\uC6CC\uB4DC \u2014 \uC6D0\uBB38\uC5D0 \uC5C6\uB294 \uC720\uC758\uC5B4\xB7\uAD00\uB828\uC5B4\xB7\uD55C/\uC601 \uBCC0\uD615 3~10\uAC1C\uB97C \uC27C\uD45C\uB85C \uAD6C\uBD84. \uB0B4\uC6A9(area\xB7rule\xB7evidence)\uC744 \uC0C8\uB85C \uC4F0\uAC70\uB098 \uACE0\uCE60 \uB54C \uD568\uAED8 \uB0B8\uB2E4");
+var session_id = stringType().optional().describe("SessionStart\uAC00 \uC8FC\uC785\uD55C \uC774 \uC138\uC158 id \u2014 \uC8FC\uC81C \uC2E0\uB8B0\uB3C4\xB7\uC8FC\uC81C \uC6B0\uC120 \uAC80\uC0C9\xB7\uD0DC\uADF8 \uC548\uB0B4\uC5D0 \uC4F0\uC778\uB2E4");
+var topic = stringType().max(60).optional().describe("\uC774 \uC8FC\uC81C \uD0DC\uADF8\uAC00 \uBD99\uC740 \uAE30\uC5B5\uB9CC \uBCF8\uB2E4 (\uC8FC\uC81C \uC774\uB984)");
 var server = new McpServer({ name: "nunchi", version: VERSION });
+async function topicIdOf(m, name) {
+  const t = await m.topicByName(name);
+  if (!t)
+    throw new Error(`\uC8FC\uC81C \uC5C6\uC74C: ${name}`);
+  return t.id;
+}
+var SIMILAR_NEXT = "similar\uC758 \uAC01 \uD6C4\uBCF4\uAC00 \uBC29\uAE08 \uAE30\uB85D\uD55C \uD56D\uBAA9\uACFC \uC5B4\uB5A4 \uAD00\uACC4\uC778\uC9C0 \uBCF4\uACE0 \uC870\uCE58\uD55C\uB2E4. " + "\uAC19\uC740 \uC2E0\uD638\uC774\uACE0 \uD6C4\uBCF4\uAC00 \uBBF8\uC2B9\uACA9 \uAD00\uCC30: \uBC29\uAE08 \uAC83\uB3C4 \uAD00\uCC30\uC774\uBA74 nunchi_update(promote, id: \uD6C4\uBCF4, sources: [\uC0C8 id], \uC0C8 \uD56D\uBAA9 \uB0B4\uC6A9), " + "\uBC29\uAE08 \uAC83\uC774 \uBCF4\uC815 \uD56D\uBAA9\xB7\uC791\uC5C5 \uAE30\uB85D\uC774\uBA74 nunchi_update(promote, id: \uD6C4\uBCF4, into: \uC0C8 id). " + "\uAC19\uC740 \uC2E0\uD638\uC774\uACE0 \uBC29\uAE08 \uAC83\uC774 \uAD00\uCC30\xB7\uD6C4\uBCF4\uAC00 \uBCF4\uC815 \uD56D\uBAA9: nunchi_update(promote, id: \uC0C8 id, into: \uD6C4\uBCF4) \uD6C4 confirm(\uD6C4\uBCF4). " + "\uAC19\uC740 \uADDC\uCE59\uC758 \uC911\uBCF5: confirm(\uD6C4\uBCF4) \uD6C4 remove(\uC0C8 id) \u2014 \uBC29\uAE08 \uAC83\uC774 '\uBC8C\uC8FC\uB294 \uAC83'\uC774\uBA74 \uC0AC\uC6A9\uC790\uC5D0\uAC8C \uD655\uC778\uBC1B\uACE0 \uC9C0\uC6B4\uB2E4. " + "\uD6C4\uC18D\xB7\uAD00\uB828: nunchi_update(link, id: \uC0C8 id, refs: [\uD6C4\uBCF4]). \uBB34\uAD00\uD558\uBA74 \uC870\uCE58 \uC5C6\uC74C.";
 server.registerTool("nunchi_record", {
-  description: "\uC608\uCE21 \uC5B4\uAE0B\uB0A8(\uC608\uCE21-\uC2E4\uC81C \uBD88\uC77C\uCE58)\uC744 \uBCF4\uC815 DB\uC5D0 \uC2E0\uADDC \uAE30\uB85D\uD55C\uB2E4. \uACFC\uC789\uC774\uC5C8\uC74C\u2192recommend(kind: level), \uC608\uCE21\uBCF4\uB2E4 \uACB0\uACFC\uAC00 \uC88B\uC558\uC74C\xB7\uC0AC\uC6A9\uC790\uAC00 \uC88B\uB2E4\uACE0 \uD568\u2192recommend(kind: method), \uACFC\uC18C\uC600\uC74C\u2192punish, \uD658\uACBD \uD2B9\uC774\uC0AC\uD56D\u2192env. \uADFC\uAC70\uB294 \uBC18\uB4DC\uC2DC \uC2E4\uC81C \uC0AC\uAC74 1\uC904(YYYY-MM-DD \uD3EC\uD568) \u2014 \uC77C\uBC18\uB860 \uAE08\uC9C0. \uAC19\uC740 \uADDC\uCE59\uC774 \uC774\uBBF8 \uC788\uC73C\uBA74 \uB300\uC2E0 nunchi_update(confirm)\uB97C \uC4F8 \uAC83. \uC644\uACB0\uB41C \uC791\uC5C5\uC758 \uD50C\uB808\uC774\uBD81\uC740 section: task\uB85C \uAE30\uB85D\uD55C\uB2E4 \u2014 area='[\uC791\uC5C5\uC720\uD615: \uC0C1\uD669]', rule='\uC811\uADFC: \uC808\uCC28 / \uC8FC\uC758: \uD568\uC815', evidence='YYYY-MM-DD \uACB0\uACFC 1\uC904'. \uC720\uC0AC task \uD56D\uBAA9\uC774 \uC774\uBBF8 \uC788\uC73C\uBA74 record \uB300\uC2E0 nunchi_update(edit \uAD50\uC815 / confirm \uC7AC\uD655\uC778). \uD655\uC2E0\uC774 \uC5C6\uB294 \uC5B4\uAE0B\uB0A8 \uC758\uC2EC\uC740 section: observe\uB85C \uAD00\uCC30\uB9CC \uB0A8\uAE34\uB2E4(\uBD80\uB2F4 \uC5C6\uC74C, \uC790\uB3D9 \uD68C\uC218 \uC81C\uC678) \u2014 \uAD00\uB828 \uAE30\uC874 \uD56D\uBAA9\uC774 \uC788\uC73C\uBA74 parent\uB85C \uACC4\uBCF4\uB97C \uC5F0\uACB0\uD55C\uB2E4.",
+  description: "\uD310\uB2E8 \uC5B4\uAE0B\uB0A8(\uC5D0\uC774\uC804\uD2B8\uC758 \uD310\uB2E8\uACFC \uC2E4\uC81C \uACB0\uACFC\uC758 \uBD88\uC77C\uCE58)\uC744 \uBCF4\uC815 DB\uC5D0 \uC2E0\uADDC \uAE30\uB85D\uD55C\uB2E4. \uACFC\uC789\uC774\uC5C8\uC74C\u2192recommend(kind: level), \uD310\uB2E8\uBCF4\uB2E4 \uACB0\uACFC\uAC00 \uC88B\uC558\uC74C\xB7\uC0AC\uC6A9\uC790\uAC00 \uC88B\uB2E4\uACE0 \uD568\u2192recommend(kind: method), \uACFC\uC18C\uC600\uC74C\u2192punish, \uD658\uACBD \uD2B9\uC774\uC0AC\uD56D\u2192env. \uADFC\uAC70\uB294 \uBC18\uB4DC\uC2DC \uC2E4\uC81C \uC0AC\uAC74 1\uC904(YYYY-MM-DD \uD3EC\uD568) \u2014 \uC77C\uBC18\uB860 \uAE08\uC9C0. \uAC19\uC740 \uADDC\uCE59\uC774 \uC774\uBBF8 \uC788\uC73C\uBA74 \uB300\uC2E0 nunchi_update(confirm)\uB97C \uC4F8 \uAC83. \uC644\uACB0\uB41C \uC791\uC5C5\uC758 \uD50C\uB808\uC774\uBD81\uC740 section: task\uB85C \uAE30\uB85D\uD55C\uB2E4 \u2014 area='[\uC791\uC5C5\uC720\uD615: \uC0C1\uD669]', rule='\uC811\uADFC: \uC808\uCC28 / \uC8FC\uC758: \uD568\uC815', evidence='YYYY-MM-DD \uACB0\uACFC 1\uC904'. \uC720\uC0AC task \uD56D\uBAA9\uC774 \uC774\uBBF8 \uC788\uC73C\uBA74 record \uB300\uC2E0 nunchi_update(edit \uAD50\uC815 / confirm \uC7AC\uD655\uC778). \uAC80\uC99D\uB418\uC9C0 \uC54A\uC740 \uC5B4\uAE0B\uB0A8 \uC758\uC2EC\uC740 section: observe\uB85C \uAD00\uCC30\uB9CC \uB0A8\uAE34\uB2E4(\uBD80\uB2F4 \uC5C6\uC74C, \uC790\uB3D9 \uBD88\uB7EC\uC624\uAE30 \uC81C\uC678) \u2014 \uAD00\uB828 \uAE30\uC874 \uD56D\uBAA9\uC774 \uC788\uC73C\uBA74 parent\uB85C \uACC4\uBCF4\uB97C \uC5F0\uACB0\uD55C\uB2E4. \uC751\uB2F5\uC5D0 similar(area\uAC00 \uBE44\uC2B7\uD55C \uAE30\uC874 \uD56D\uBAA9, \uAD00\uCC30 \uD3EC\uD568)\uAC00 \uC624\uBA74 next \uC548\uB0B4\uB300\uB85C \uC2B9\uACA9\xB7\uC5F0\uACB0\uD55C\uB2E4. \uB9DE\uB294 \uC8FC\uC81C\uAC00 \uC788\uC73C\uBA74 topics(\uC8FC\uC81C \uC774\uB984)\uB85C \uD0DC\uADF8\uD55C\uB2E4 \u2014 \uC9C0\uC815\uD558\uC9C0 \uC54A\uC73C\uBA74 \uD0DC\uADF8 \uC5C6\uC774 \uAE30\uB85D\uB418\uACE0, \uC5C6\uB294 \uC774\uB984\uC740 \uAE30\uB85D \uC804\uCCB4\uAC00 \uAC70\uBD80\uB418\uBA70 \uBE44\uC2B7\uD55C \uC8FC\uC81C\uB97C \uC54C\uB824 \uC900\uB2E4(\uC0C8\uB85C \uB9CC\uB4E4\uB824\uBA74 new_topics: true).",
   inputSchema: {
     section,
     area,
     rule,
     evidence,
     kind: kind.optional(),
+    keywords,
     parent: numberType().int().optional().describe("observe \uAE30\uB85D \uC2DC \uAD00\uB828 \uAE30\uC874 \uD56D\uBAA9 id \u2014 \uC2B9\uACA9 \uACC4\uBCF4\uC758 canonical \uBD80\uBAA8 (\uC120\uD0DD)"),
+    topics: arrayType(stringType().max(60)).optional().describe("\uD0DC\uADF8\uD560 \uC8FC\uC81C \uC774\uB984\uB4E4 \u2014 \uC9C0\uC815\uD55C \uC8FC\uC81C\uC5D0\uB9CC \uBD99\uB294\uB2E4"),
+    new_topics: booleanType().optional().describe("true\uBA74 topics\uC758 \uC5C6\uB294 \uC774\uB984\uC744 \uC0C8 \uC8FC\uC81C(\uC774\uB984\uB9CC)\uB85C \uB9CC\uB4E4\uACE0 \uD0DC\uADF8\uD55C\uB2E4"),
     session_id
   }
-}, async ({ session_id: sessionId, ...a }) => {
+}, async ({ session_id: sessionId, new_topics: newTopics, ...a }) => {
   try {
-    return ok({ id: await (await mem()).add({ ...a, sessionId }) });
+    const { id, similar, tagged, active } = await (await mem()).record({ ...a, newTopics, sessionId });
+    const extra = {
+      ...tagged?.length && { tagged },
+      ...active?.length && { note: `\uD0DC\uADF8 \uC5C6\uC74C \u2014 \uC801\uC6A9 \uC911\uC778 \uC8FC\uC81C: ${active.join(", ")}. \uB9DE\uB294 \uAC83\uC774 \uC788\uC73C\uBA74 nunchi_topic(link)\uB85C \uBD99\uC778\uB2E4` }
+    };
+    if (!similar.length)
+      return ok({ id, ...extra });
+    return ok({
+      id,
+      similar: similar.map(({ id, section, kind, confidence, area, rule }) => ({ id, section, kind, confidence, area, rule })),
+      next: SIMILAR_NEXT,
+      ...extra
+    });
   } catch (e) {
     return fail(e);
   }
 });
 server.registerTool("nunchi_update", {
-  description: "\uAE30\uC874 \uD56D\uBAA9 \uAC31\uC2E0. confirm=\uC7AC\uD655\uC778(\uC2E0\uB8B0\uB3C4 +1, \uB0A0\uC9DC \uAC31\uC2E0 \u2014 task \uC7AC\uC218\uD589 \uBB34\uC0AC\uACE0\uC5D0\uB3C4 \uC0AC\uC6A9), reverse=\uBC18\uC804 \uADDC\uCE59('\uAD8C\uC7A5(\uAC15\uB3C4)'\uC744 \uB530\uB974\uB2E4 \uC0AC\uACE0 \u2192 punish\uB85C \uC774\uB3D9+\uC2E0\uB8B0\uB3C4 1 \uB9AC\uC14B+\uADFC\uAC70 \uAD50\uCCB4, evidence \uD544\uC218, recommend\xB7level \uC804\uC6A9 \u2014 \uBC29\uBC95 \uAE30\uB85D(method)\uACFC task\uB294 edit\xB7remove), edit=\uD544\uB4DC \uC218\uC815(task \uD50C\uB808\uC774\uBD81 \uC808\uCC28 \uAD50\uC815\uB3C4 edit), remove=\uC815\uC81C \uC0AD\uC81C('\uBC8C\uC8FC\uB294 \uAC83'\uC740 \uC0AC\uC6A9\uC790 \uD655\uC778 \uC5C6\uC774 \uC0AD\uC81C \uAE08\uC9C0), promote=\uAD00\uCC30 \uC2B9\uACA9(id=\uB300\uD45C \uAD00\uCC30, sources\uB85C \uCD94\uAC00 \uAD00\uCC30, \uC0C8 \uD56D\uBAA9\uC758 section/area/rule/evidence \uD544\uC218 \u2014 \uCD9C\uCC98\uAC00 \uACC4\uBCF4\uB85C \uBCF4\uC874\uB41C\uB2E4), link=\uC790\uC720 \uCC38\uC870 \uC5F0\uACB0(refs \uD544\uC218).",
+  description: "\uAE30\uC874 \uD56D\uBAA9 \uAC31\uC2E0. confirm=\uC7AC\uD655\uC778(\uC2E0\uB8B0\uB3C4 +1, \uB0A0\uC9DC \uAC31\uC2E0 \u2014 task\uB294 \uB2E4\uB978 \uC791\uC5C5\uC5D0\uC11C \uD50C\uB808\uC774\uBD81\uC744 \uB2E4\uC2DC \uC368\uC11C \uADF8\uB300\uB85C \uC720\uD6A8\uD588\uC744 \uB54C), reverse=\uBC18\uC804 \uADDC\uCE59('\uAD8C\uC7A5(\uAC15\uB3C4)'\uC744 \uB530\uB974\uB2E4 \uC0AC\uACE0 \u2192 punish\uB85C \uC774\uB3D9+\uC2E0\uB8B0\uB3C4 1 \uB9AC\uC14B+\uADFC\uAC70 \uAD50\uCCB4, evidence \uD544\uC218, recommend\xB7level \uC804\uC6A9 \u2014 \uBC29\uBC95 \uAE30\uB85D(method)\uACFC task\uB294 edit\xB7remove), edit=\uD544\uB4DC \uC218\uC815(task \uD50C\uB808\uC774\uBD81 \uC808\uCC28 \uAD50\uC815\uB3C4 edit \u2014 \uC808\uCC28\uB97C \uACE0\uCE58\uBA74 \uC2E0\uB8B0\uB3C4\uB294 1\uB85C \uB3CC\uC544\uAC04\uB2E4. \uC2E0\uB8B0\uB3C4\uB294 confirm\uC73C\uB85C\uB9CC \uC624\uB978\uB2E4), remove=\uC815\uC81C \uC0AD\uC81C('\uBC8C\uC8FC\uB294 \uAC83'\uC740 \uC0AC\uC6A9\uC790 \uD655\uC778 \uC5C6\uC774 \uC0AD\uC81C \uAE08\uC9C0), promote=\uAD00\uCC30 \uC2B9\uACA9(id=\uB300\uD45C \uAD00\uCC30, sources\uB85C \uCD94\uAC00 \uAD00\uCC30, \uC0C8 \uD56D\uBAA9\uC758 section/area/rule/evidence \uD544\uC218 \u2014 \uCD9C\uCC98\uAC00 \uACC4\uBCF4\uB85C \uBCF4\uC874\uB41C\uB2E4. into\uB97C \uC8FC\uBA74 \uC0C8 \uD56D\uBAA9\uC744 \uB9CC\uB4E4\uC9C0 \uC54A\uACE0 \uAE30\uC874 \uD56D\uBAA9\uC73C\uB85C \uD761\uC218\uD55C\uB2E4 \u2014 \uC774\uBBF8 \uAE30\uB85D\uD55C \uD56D\uBAA9\uACFC \uAC19\uC740 \uC2E0\uD638\uC758 \uAD00\uCC30\uC744 \uBB36\uC744 \uB54C, section \uB4F1 \uBD88\uD544\uC694), link=\uC790\uC720 \uCC38\uC870 \uC5F0\uACB0(refs \uD544\uC218).",
   inputSchema: {
     id: numberType().int(),
     action: enumType(["confirm", "reverse", "edit", "remove", "promote", "link"]),
@@ -23737,12 +23936,13 @@ server.registerTool("nunchi_update", {
     rule: rule.optional(),
     evidence: evidence.optional(),
     kind: kind.optional(),
-    confidence: numberType().int().min(1).optional(),
+    keywords,
     sources: arrayType(numberType().int()).optional().describe("promote \uC2DC \uCD94\uAC00 \uADFC\uAC70 \uAD00\uCC30 id\uB4E4"),
     refs: arrayType(numberType().int()).optional().describe("link \uC2DC \uCC38\uC870 \uD56D\uBAA9 id\uB4E4"),
+    into: numberType().int().optional().describe("promote \uC2DC \uD761\uC218\uD560 \uAE30\uC874 \uD56D\uBAA9 id \u2014 \uC0C8 \uD56D\uBAA9\uC744 \uB9CC\uB4E4\uC9C0 \uC54A\uACE0 \uAD00\uCC30(id\xB7sources)\uC758 \uACC4\uBCF4\uB9CC \uADF8 \uD56D\uBAA9\uC5D0 \uAC74\uB2E4"),
     session_id: session_id.describe("SessionStart\uAC00 \uC8FC\uC785\uD55C \uC774 \uC138\uC158 id \u2014 confirm\uC5D0\uC11C\uB9CC \uC4F0\uC778\uB2E4(\uC8FC\uC81C \uC2E0\uB8B0\uB3C4 +1)")
   }
-}, async ({ id, action, sources, refs, session_id: sessionId, ...f }) => {
+}, async ({ id, action, sources, refs, into, session_id: sessionId, ...f }) => {
   try {
     const m = await mem();
     if (action === "confirm")
@@ -23750,6 +23950,8 @@ server.registerTool("nunchi_update", {
     if (action === "remove")
       return ok({ removed: await m.remove(id) });
     if (action === "promote") {
+      if (into !== undefined)
+        return ok({ updated: await m.promoteInto([id, ...sources ?? []], into) });
       if (!f.section || !f.area || !f.rule || !f.evidence)
         return fail("promote\uC5D0\uB294 \uC0C8 \uD56D\uBAA9\uC758 section/area/rule/evidence\uAC00 \uD544\uC218\uB2E4");
       return ok({
@@ -23758,7 +23960,6 @@ server.registerTool("nunchi_update", {
           area: f.area,
           rule: f.rule,
           evidence: f.evidence,
-          confidence: f.confidence,
           kind: f.kind
         })
       });
@@ -23784,61 +23985,199 @@ server.registerTool("nunchi_search", {
     queries: arrayType(stringType()).min(1).describe("\uD655\uC7A5 \uCFFC\uB9AC 2-5\uAC1C \uAD8C\uC7A5"),
     section: section.optional(),
     limit: numberType().int().min(1).max(20).optional().describe("\uAE30\uBCF8 3"),
+    topic,
     session_id
   }
-}, async ({ queries, section: sec, limit, session_id: sessionId }) => {
+}, async ({ queries, section: sec, limit, topic: name, session_id: sessionId }) => {
   try {
-    return ok({ rows: await (await mem()).search(queries, { sections: sec ? [sec] : undefined, limit, sessionId }) });
+    const m = await mem();
+    const sections = sec ? [sec] : undefined;
+    if (!name)
+      return ok({ rows: await m.search(queries, { sections, limit, sessionId }) });
+    const rows = await m.search(queries, { sections, limit, topicId: await topicIdOf(m, name) });
+    return ok({ rows: rows.filter((r) => r.topic) });
   } catch (e) {
     return fail(e);
   }
 });
 server.registerTool("nunchi_list", {
-  description: "\uBCF4\uC815 \uD56D\uBAA9\xB7\uC791\uC5C5 \uAE30\uB85D \uC804\uB7C9/\uD544\uD130 \uC870\uD68C. \uD56D\uBAA9 \uC804\uCCB4\uAC00 \uBA87 KB \uADDC\uBAA8\uC774\uBBC0\uB85C \uD310\uB2E8\uC774 \uC911\uC694\uD560 \uB54C\uB294 \uC804\uB7C9\uC744 \uC77D\uACE0 \uC778\uCEE8\uD14D\uC2A4\uD2B8\uC5D0\uC11C \uC9C1\uC811 \uC120\uBCC4\uD558\uB294 \uAC83\uC774 \uAC00\uC7A5 \uC815\uD655\uD558\uB2E4 (recall 100%). section: task\uB85C \uC791\uC5C5 \uAE30\uB85D\uB9CC, section: observe\uB85C \uAD00\uCC30\uB9CC(\uAE30\uBCF8 \uBAA9\uB85D\uC5D0\uC11C\uB294 \uC81C\uC678) \uC870\uD68C\uD560 \uC218 \uC788\uB2E4. tree: id\uB97C \uC9C0\uC815\uD558\uBA74 \uD574\uB2F9 \uD56D\uBAA9\uC758 \uAD00\uACC4 \uD2B8\uB9AC(\uC2B9\uACA9 \uACC4\uBCF4\xB7\uB3C4\uBA54\uC778 \uD615\uC81C\xB7\uC790\uC720 \uCC38\uC870)\uB9CC \uBC18\uD658\uD55C\uB2E4.",
+  description: "\uBCF4\uC815 \uD56D\uBAA9\xB7\uC791\uC5C5 \uAE30\uB85D \uC804\uB7C9/\uD544\uD130 \uC870\uD68C. \uD56D\uBAA9 \uC804\uCCB4\uAC00 \uBA87 KB \uADDC\uBAA8\uC774\uBBC0\uB85C \uD310\uB2E8\uC774 \uC911\uC694\uD560 \uB54C\uB294 \uC804\uB7C9\uC744 \uC77D\uACE0 \uC778\uCEE8\uD14D\uC2A4\uD2B8\uC5D0\uC11C \uC9C1\uC811 \uC120\uBCC4\uD558\uB294 \uAC83\uC774 \uAC00\uC7A5 \uC815\uD655\uD558\uB2E4 (recall 100%). section: task\uB85C \uC791\uC5C5 \uAE30\uB85D\uB9CC, section: observe\uB85C \uAD00\uCC30\uB9CC(\uAE30\uBCF8 \uBAA9\uB85D\uC5D0\uC11C\uB294 \uC81C\uC678) \uC870\uD68C\uD560 \uC218 \uC788\uB2E4. tree: id\uB97C \uC9C0\uC815\uD558\uBA74 \uD574\uB2F9 \uD56D\uBAA9\uC758 \uAD00\uACC4 \uD2B8\uB9AC(\uC2B9\uACA9 \uACC4\uBCF4\xB7\uB3C4\uBA54\uC778 \uD615\uC81C\xB7\uC790\uC720 \uCC38\uC870\xB7\uC5ED\uCC38\uC870)\uB9CC \uBC18\uD658\uD55C\uB2E4.",
   inputSchema: {
     section: section.optional(),
     minConfidence: numberType().int().min(1).optional(),
-    tree: numberType().int().optional().describe("\uC9C0\uC815 \uC2DC \uD574\uB2F9 \uD56D\uBAA9\uC758 \uAD00\uACC4 \uD2B8\uB9AC(entry/parent/sources/promotedTo/domain/siblings/refs)\uB9CC \uBC18\uD658"),
-    ids: arrayType(numberType().int()).optional().describe("\uC9C0\uC815 \uC2DC \uC774 id\uB4E4\uC758 \uD56D\uBAA9 \uC804\uBB38\uB9CC \uBC18\uD658 (\uC8FC\uC785\uB41C `#id \xB7 area` \uC904\uC758 \uC804\uBB38 \uC870\uD68C\uC6A9)")
+    tree: numberType().int().optional().describe("\uC9C0\uC815 \uC2DC \uD574\uB2F9 \uD56D\uBAA9\uC758 \uAD00\uACC4 \uD2B8\uB9AC(entry/parent/sources/promotedTo/domain/siblings/refs/backrefs)\uB9CC \uBC18\uD658"),
+    ids: arrayType(numberType().int()).optional().describe("\uC9C0\uC815 \uC2DC \uC774 id\uB4E4\uC758 \uD56D\uBAA9 \uC804\uBB38\uB9CC \uBC18\uD658 (\uC8FC\uC785\uB41C `#id \xB7 area` \uC904\uC758 \uC804\uBB38 \uC870\uD68C\uC6A9)"),
+    topic
   }
-}, async ({ tree, ...opts }) => {
+}, async ({ tree, topic: name, ...opts }) => {
   try {
     const m = await mem();
     if (tree !== undefined)
       return ok({ tree: await m.tree(tree) });
+    if (name) {
+      const members = await m.topicMemberIds(await topicIdOf(m, name));
+      opts.ids = opts.ids ? opts.ids.filter((id) => members.includes(id)) : members;
+    }
     return ok({ rows: await m.list(opts) });
   } catch (e) {
     return fail(e);
   }
 });
+function markDelivered(sessionId, rev) {
+  try {
+    writeDelivered(resolveDocDir(projectDir, loadConfig(projectDir)), sessionId, null, rev);
+  } catch {}
+}
+var ASK_TIMEOUT_MS = Number(process.env.NUNCHI_ASK_TIMEOUT_MS) || 120000;
+var ASK_NO_ANSWER = "\uB2F5\uC744 \uBC1B\uC9C0 \uBABB\uD588\uB2E4 \u2014 \uB2E4\uC2DC \uBB3B\uC9C0 \uC54A\uACE0 \uC8FC\uC81C \uC5C6\uC774 \uC9C4\uD589\uD55C\uB2E4. \uC0AC\uC6A9\uC790\uAC00 \uC9C0\uCF1C\uBCF4\uC9C0 \uC54A\uB294 \uC2E4\uD589\uC774\uBA74 1\uBC88 \uAE30\uC874 \uC8FC\uC81C\uB97C nunchi_topic(set)\uC73C\uB85C \uC801\uC6A9\uD558\uACE0 \uBCF4\uACE0\uC5D0 \uC801\uB294\uB2E4";
+var ASK_UNSUPPORTED = '\uC9C1\uC811 \uBB3B\uC9C0 \uBABB\uD588\uB2E4 \u2014 \uC9C8\uBB38 \uB3C4\uAD6C(AskUserQuestion, \uBCF5\uC218 \uC120\uD0DD, "\uC801\uC6A9 \uC548 \uD568"\uACFC "\uC774 \uC138\uC158\uC5D0\uC11C \uBB3B\uC9C0 \uC54A\uAE30" \uD3EC\uD568)\uB85C \uBB3B\uACE0, ' + "\uACE0\uB978 \uC8FC\uC81C\uB294 nunchi_topic(set, names, add)(\uC0C8 \uC8FC\uC81C\uB294 create \uB4A4)\uB85C \uC801\uC6A9\uD55C\uB2E4. \uC9C8\uBB38 \uB3C4\uAD6C\uAC00 \uC5C6\uC73C\uBA74 \uC77C\uBC18 \uC751\uB2F5\uC73C\uB85C \uBB3B\uB294\uB2E4";
+async function askTopics(m, sessionId, names, proposals, newTopics) {
+  const all = await m.topics();
+  const byName = new Map(all.map((t) => [t.name, t]));
+  const existing = [];
+  const fresh = [];
+  const push = (list, o) => {
+    if (![...existing, ...fresh].some((x) => x.name === o.name))
+      list.push(o);
+  };
+  for (const n of names) {
+    const t = byName.get(n.trim());
+    if (!t)
+      return fail(`\uC8FC\uC81C \uC5C6\uC74C: ${n}`);
+    push(existing, { id: t.id, name: t.name, description: t.description });
+  }
+  for (const p of proposals) {
+    const t = byName.get(p.name.trim());
+    if (t)
+      push(existing, { id: t.id, name: t.name, description: t.description });
+    else if (!p.name.trim())
+      return fail("proposals\uC758 \uC774\uB984\uC774 \uBE44\uC5B4 \uC788\uB2E4");
+    else
+      push(fresh, { id: null, name: p.name.trim(), description: p.description });
+  }
+  const total = existing.length + fresh.length;
+  if (total < 1 || total > 3)
+    return fail(`\uC120\uD0DD\uC9C0\uB294 names\uC640 proposals\uB97C \uD569\uCCD0 1\u20133\uAC1C\uB2E4 (\uC9C0\uAE08 ${total}\uAC1C)`);
+  if (existing.length < 3 && !fresh.length)
+    return fail("\uAE30\uC874 \uC8FC\uC81C\uAC00 3\uAC1C \uBBF8\uB9CC\uC774\uBA74 proposals\uC5D0 \uC0C8 \uC8FC\uC81C\uB97C 1\uAC1C \uC774\uC0C1 \uB123\uB294\uB2E4");
+  if (!newTopics) {
+    const like = [...new Set(fresh.flatMap((o) => similarNames(o.name, all.map((t) => t.name))))];
+    if (like.length)
+      return fail(`\uBE44\uC2B7\uD55C \uAE30\uC874 \uC8FC\uC81C: ${like.join(", ")} \u2014 names\uC5D0 \uB123\uAC70\uB098 new_topics: true\uB85C \uB2E4\uC2DC \uBCF4\uB0B8\uB2E4`);
+  }
+  if ((await m.setSessionTopics(sessionId, {})).recommendOff)
+    return plain("\uC774 \uC138\uC158\uC740 \uAD8C\uC7A5 \uC9C8\uBB38\uC774 \uAEBC\uC838 \uC788\uB2E4");
+  const options = [...existing, ...fresh];
+  const title = (o) => o.id === null ? `\uC0C8 \uC8FC\uC81C: ${o.name}` : o.name;
+  const list = options.map((o, i) => `${i + 1}. ${title(o)}${o.description ? ` \u2014 ${o.description}` : ""}`).join(`
+`);
+  if (!server.server.getClientCapabilities()?.elicitation?.form)
+    return plain(`${list}
+${ASK_UNSUPPORTED}`);
+  const properties = {};
+  options.forEach((o, i) => {
+    properties[`t${i + 1}`] = { type: "boolean", title: title(o), description: o.description, default: false };
+  });
+  properties.off = { type: "boolean", title: "\uC774 \uC138\uC158\uC5D0\uC11C \uBB3B\uC9C0 \uC54A\uAE30", description: "\uC774 \uC138\uC158\uC5D0\uC11C\uB294 \uC8FC\uC81C\uB97C \uB2E4\uC2DC \uBB3B\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uB300\uC2DC\uBCF4\uB4DC\uC5D0\uC11C \uB2E4\uC2DC \uCF24 \uC218 \uC788\uC2B5\uB2C8\uB2E4.", default: false };
+  let res;
+  try {
+    res = await server.server.elicitInput({ message: "\uC774 \uC791\uC5C5\uC5D0 \uC801\uC6A9\uD560 \uC8FC\uC81C\uB97C \uACE8\uB77C \uC8FC\uC138\uC694. \uC5EC\uB7EC \uAC1C\uB97C \uACE0\uB97C \uC218 \uC788\uACE0, \uACE0\uB974\uC9C0 \uC54A\uC73C\uBA74 \uC8FC\uC81C \uC5C6\uC774 \uC9C4\uD589\uD569\uB2C8\uB2E4.", requestedSchema: { type: "object", properties } }, { timeout: ASK_TIMEOUT_MS });
+  } catch (e) {
+    if (e instanceof McpError && e.code === ErrorCode.RequestTimeout)
+      return plain(`${list}
+${ASK_NO_ANSWER}`);
+    return plain(`${list}
+${ASK_UNSUPPORTED}`);
+  }
+  if (res.action === "decline")
+    return plain("\uC0AC\uC6A9\uC790\uAC00 \uC8FC\uC81C\uB97C \uC801\uC6A9\uD558\uC9C0 \uC54A\uAE30\uB85C \uD588\uB2E4");
+  if (res.action !== "accept")
+    return plain(`${list}
+${ASK_NO_ANSWER}`);
+  const picked = res.content ?? {};
+  const ids = [];
+  for (const [i, o] of options.entries())
+    if (picked[`t${i + 1}`] === true)
+      ids.push(o.id ?? await m.createTopic({ name: o.name, description: o.description, sessionId }));
+  const off = picked.off === true;
+  if (!ids.length && !off)
+    return plain("\uC8FC\uC81C\uB97C \uC801\uC6A9\uD558\uC9C0 \uC54A\uC558\uB2E4");
+  const st = await m.setSessionTopics(sessionId, { ...ids.length && { topicIds: ids, add: true }, ...off && { recommendOff: true } });
+  markDelivered(sessionId, st.rev);
+  const block = ids.length ? formatTopicsBlock(st.topics ?? []) : "\uC8FC\uC81C\uB97C \uC801\uC6A9\uD558\uC9C0 \uC54A\uC558\uB2E4";
+  return plain(off ? `${block}
+\uC774 \uC138\uC158\uC5D0\uC11C\uB294 \uC8FC\uC81C\uB97C \uB2E4\uC2DC \uBB3B\uC9C0 \uC54A\uB294\uB2E4` : block);
+}
 server.registerTool("nunchi_topic", {
-  description: "\uC8FC\uC81C(\uC791\uC5C5\uACF5\uAC04) \uC870\uD68C\xB7\uC124\uC815. list=\uC8FC\uC81C \uBAA9\uB85D, set=\uC774 \uC138\uC158\uC758 \uC8FC\uC81C \uC124\uC815(session_id \uD544\uC218, name \uB610\uB294 topic_id), clear=\uC138\uC158 \uC8FC\uC81C \uD574\uC81C(session_id \uD544\uC218), create=\uC8FC\uC81C \uC0DD\uC131(\uC0AC\uC6A9\uC790\uAC00 \uC694\uCCAD\uD588\uC744 \uB54C\uB9CC \uB9CC\uB4E0\uB2E4), link/unlink=\uAE30\uC5B5(memory_ids)\uC744 \uC8FC\uC81C\uC5D0 \uC18C\uC18D/\uD574\uC81C(\uC8FC\uC81C \uBBF8\uC9C0\uC815 \uC2DC session_id\uC758 \uD604\uC7AC \uC8FC\uC81C). \uC8FC\uC81C \uC0AD\uC81C\xB7\uC218\uC815\uC740 \uB300\uC2DC\uBCF4\uB4DC\uC5D0\uC11C\uB9CC \uAC00\uB2A5\uD558\uB2E4.",
+  description: "\uC8FC\uC81C \uC870\uD68C\xB7\uC801\uC6A9. list=\uC8FC\uC81C \uBAA9\uB85D(\uC0C1\uC704 \uC8FC\uC81C\xB7\uAE4A\uC774\xB7\uD3F4\uB354 \uC5B4\uAE0B\uB0A8, \uAE30\uBCF8 \uC8FC\uC81C\uB294 default: true), ask=\uAD8C\uC7A5 \uC8FC\uC81C\uB97C \uC0AC\uC6A9\uC790\uC5D0\uAC8C \uC9C1\uC811 \uBB3B\uACE0 \uACE0\uB978 \uC8FC\uC81C\uB97C \uC801\uC6A9\uD55C\uB2E4(session_id \uD544\uC218, names: \uAE30\uC874 \uC8FC\uC81C \uC774\uB984, proposals: \uC0C8 \uC8FC\uC81C {name, description}, \uD569\uCCD0 1\u20133\uAC1C\uC774\uACE0 \uAE30\uC874 \uC8FC\uC81C\uAC00 3\uAC1C \uBBF8\uB9CC\uC774\uBA74 \uC0C8 \uC8FC\uC81C 1\uAC1C \uC774\uC0C1 \u2014 \uC751\uB2F5\uC758 \uC9C0\uC2DC\uB97C \uB530\uB978\uB2E4), set=\uC774 \uC138\uC158\uC5D0 \uC8FC\uC81C \uC801\uC6A9(session_id \uD544\uC218, name\xB7topic_id \uD558\uB098 \uB610\uB294 names \uC5EC\uB7EC \uAC1C \u2014 \uAE30\uBCF8\uC740 \uAD50\uCCB4, add: true\uBA74 \uB354\uD55C\uB2E4), clear=\uC801\uC6A9 \uD574\uC81C(session_id \uD544\uC218, name\xB7topic_id\uB97C \uC8FC\uBA74 \uADF8 \uC8FC\uC81C\uB9CC \uBE80\uB2E4), set\xB7clear\uC758 recommend=\uC774 \uC138\uC158\uC758 \uAD8C\uC7A5 \uC9C8\uBB38 \uCF1C\uAE30\xB7\uB044\uAE30(set\uC5D0 \uC8FC\uC81C \uC9C0\uC815 \uC5C6\uC774 recommend\uB9CC \uC8FC\uBA74 \uC8FC\uC81C\uB294 \uADF8\uB300\uB85C \uB454\uB2E4), create=\uC8FC\uC81C \uC0DD\uC131(\uC0AC\uC6A9\uC790\uAC00 \uC694\uCCAD\uD588\uC744 \uB54C\uB9CC \uB9CC\uB4E0\uB2E4, parent\uB85C \uC0C1\uC704 \uC8FC\uC81C \uC9C0\uC815, parent\xB7folders\uB97C \uC8FC\uBA74 session_id \uD544\uC218), link/unlink=\uAE30\uC5B5(memory_ids)\uC5D0 \uC8FC\uC81C \uD0DC\uADF8 \uBD99\uC774\uAE30\xB7\uB5BC\uAE30(\uC8FC\uC81C \uBBF8\uC9C0\uC815 \uC2DC session_id\uC758 \uB300\uD45C \uC8FC\uC81C). \uC801\uC6A9\uC740 \uC0AC\uC6A9\uC790\uAC00 \uACE0\uB974\uAC70\uB098 \uC694\uCCAD\uD55C \uC8FC\uC81C\uB9CC \uD55C\uB2E4. \uC8FC\uC81C \uC218\uC815(\uC0C1\uC704 \uBCC0\uACBD \uD3EC\uD568)\xB7\uC0AD\uC81C\uC640 \uAE30\uBCF8 \uC8FC\uC81C \uC9C0\uC815\uC740 \uB300\uC2DC\uBCF4\uB4DC\uC5D0\uC11C\uB9CC \uAC00\uB2A5\uD558\uB2E4.",
   inputSchema: {
-    action: enumType(["list", "set", "clear", "create", "link", "unlink"]),
-    session_id: stringType().optional().describe("set\xB7clear \uD544\uC218. link\xB7unlink\uC5D0\uC11C \uC8FC\uC81C \uBBF8\uC9C0\uC815 \uC2DC \uC774 \uC138\uC158\uC758 \uC8FC\uC81C\uB97C \uC4F4\uB2E4"),
-    name: stringType().max(60).optional().describe("set\xB7create\xB7link\xB7unlink\uC758 \uC8FC\uC81C \uC774\uB984"),
+    action: enumType(["list", "ask", "set", "clear", "create", "link", "unlink"]),
+    session_id: stringType().optional().describe("ask\xB7set\xB7clear \uD544\uC218, create\uC5D0 parent\xB7folders\uB97C \uC8FC\uBA74 \uD544\uC218. link\xB7unlink\uC5D0\uC11C \uC8FC\uC81C \uBBF8\uC9C0\uC815 \uC2DC \uC774 \uC138\uC158\uC758 \uB300\uD45C \uC8FC\uC81C\uB97C \uC4F4\uB2E4"),
+    name: stringType().max(60).optional().describe("set\xB7clear\xB7create\xB7link\xB7unlink\uC758 \uC8FC\uC81C \uC774\uB984"),
     topic_id: numberType().int().optional(),
+    names: arrayType(stringType().max(60)).optional().describe("set\xB7ask\uC758 \uAE30\uC874 \uC8FC\uC81C \uC774\uB984\uB4E4 (\uC5EC\uB7EC \uAC1C)"),
+    proposals: arrayType(objectType({ name: stringType().max(60), description: stringType().max(200) })).optional().describe("ask \uC2DC \uC774 \uC694\uCCAD\uC5D0 \uB9DE\uB294 \uC0C8 \uC8FC\uC81C \uC81C\uC548 (\uAE30\uC874 \uC8FC\uC81C\uC640 \uACB9\uCE58\uC9C0 \uC54A\uAC8C)"),
+    new_topics: booleanType().optional().describe("ask \uC2DC true\uBA74 \uAE30\uC874 \uC8FC\uC81C\uC640 \uBE44\uC2B7\uD55C \uC0C8 \uC8FC\uC81C \uC774\uB984\uB3C4 \uD1B5\uACFC\uC2DC\uD0A8\uB2E4"),
+    add: booleanType().optional().describe("set \uC2DC true\uBA74 \uAE30\uC874 \uC801\uC6A9 \uC8FC\uC81C\uC5D0 \uB354\uD55C\uB2E4 (\uC0DD\uB7B5\uD558\uBA74 \uAD50\uCCB4)"),
+    recommend: booleanType().optional().describe("set\xB7clear \uC2DC \uC774 \uC138\uC158\uC758 \uAD8C\uC7A5 \uC9C8\uBB38 \uCF1C\uAE30(true)\xB7\uB044\uAE30(false)"),
+    parent: stringType().max(60).optional().describe("create \uC2DC \uC0C1\uC704 \uC8FC\uC81C \uC774\uB984"),
     description: stringType().max(200).optional().describe("create \uC2DC \uC8FC\uC81C \uC124\uBA85"),
-    folders: arrayType(stringType()).optional().describe("create \uC2DC \uC791\uC5C5\uACF5\uAC04 \uD3F4\uB354\uB4E4"),
+    folders: arrayType(stringType()).optional().describe("create \uC2DC \uCC38\uC870 \uD3F4\uB354\uB4E4"),
     memory_ids: arrayType(numberType().int()).optional().describe("link\xB7unlink \uB300\uC0C1 \uAE30\uC5B5 id\uB4E4")
   }
-}, async ({ action, session_id: sessionId, name, topic_id: topicId, description, folders, memory_ids: memoryIds }) => {
+}, async ({
+  action,
+  session_id: sessionId,
+  name,
+  topic_id: topicId,
+  names,
+  proposals,
+  new_topics: newTopics,
+  add,
+  recommend,
+  parent,
+  description,
+  folders,
+  memory_ids: memoryIds
+}) => {
   try {
     const m = await mem();
-    if (action === "list")
+    if (action === "list") {
+      const all = await m.topics();
+      const nameOf = new Map(all.map((t) => [t.id, t.name]));
       return ok({
-        topics: (await m.topics()).map((t) => ({
+        topics: all.map((t) => ({
           id: t.id,
           name: t.name,
           description: t.description,
           folders: t.folders,
-          memberCount: t.memberCount
+          memberCount: t.memberCount,
+          parent: t.parent_id == null ? null : nameOf.get(t.parent_id) ?? null,
+          depth: t.depth,
+          missing: t.missing,
+          outside: t.outside,
+          ...t.is_default ? { default: true } : {}
         }))
       });
+    }
     if (action === "create") {
       if (!name)
         return fail("create\uC5D0\uB294 name\uC774 \uD544\uC694\uD558\uB2E4");
-      return ok({ id: await m.createTopic({ name, description, folders }) });
+      if ((parent || folders?.length) && !sessionId)
+        return fail("create\uC5D0 parent\xB7folders\uB97C \uC8FC\uBA74 session_id\uAC00 \uD544\uC694\uD558\uB2E4");
+      let parentId;
+      if (parent) {
+        const p = await m.topicByName(parent);
+        if (!p)
+          return fail(`\uC0C1\uC704 \uC8FC\uC81C \uC5C6\uC74C: ${parent}`);
+        parentId = p.id;
+      }
+      return ok({ id: await m.createTopic({ name, description, folders, parentId, sessionId }) });
+    }
+    if (action === "ask") {
+      if (!sessionId)
+        return fail("ask\uC5D0\uB294 session_id\uAC00 \uD544\uC694\uD558\uB2E4");
+      return await askTopics(m, sessionId, names ?? [], proposals ?? [], newTopics ?? false);
     }
     const find = async () => {
       if (topicId !== undefined)
@@ -23853,14 +24192,30 @@ server.registerTool("nunchi_topic", {
     if (action === "set" || action === "clear") {
       if (!sessionId)
         return fail(`${action}\uC5D0\uB294 session_id\uAC00 \uD544\uC694\uD558\uB2E4`);
-      const t = action === "set" ? await find() : null;
-      if (action === "set" && !t)
+      let ids = null;
+      if (names?.length) {
+        ids = [];
+        for (const n of names) {
+          const t = await m.topicByName(n);
+          if (!t)
+            return fail(`\uC8FC\uC81C \uC5C6\uC74C: ${n}`);
+          ids.push(t.id);
+        }
+      } else if (topicId !== undefined || name) {
+        const t = await find();
+        if (!t)
+          return fail(`\uC8FC\uC81C \uC5C6\uC74C: ${label}`);
+        ids = [t.id];
+      }
+      const recommendOff = recommend === undefined ? undefined : !recommend;
+      if (action === "set" && !ids && recommendOff === undefined)
         return fail(`\uC8FC\uC81C \uC5C6\uC74C: ${label}`);
-      const st = await m.setSessionTopic(sessionId, t ? t.id : null);
-      try {
-        writeDelivered(resolveDocDir(projectDir, loadConfig(projectDir)), sessionId, null, st.rev);
-      } catch {}
-      return plain(st.topic ? formatTopicBlock(st.topic) : TOPIC_CLEARED);
+      const st = action === "set" && ids?.length === 1 && !names && !add && recommendOff === undefined ? await m.setSessionTopic(sessionId, ids[0]) : action === "clear" && !ids && recommendOff === undefined ? await m.setSessionTopic(sessionId, null) : await m.setSessionTopics(sessionId, {
+        ...action === "set" ? ids && { topicIds: ids, add } : ids ? { topicIds: ids, remove: true } : { topicIds: [] },
+        recommendOff
+      });
+      markDelivered(sessionId, st.rev);
+      return plain(formatTopicsBlock(st.topics ?? (st.topic ? [st.topic] : [])));
     }
     if (!memoryIds?.length)
       return fail(`${action}\uC5D0\uB294 memory_ids\uAC00 \uD544\uC694\uD558\uB2E4`);
