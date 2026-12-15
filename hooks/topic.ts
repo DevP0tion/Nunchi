@@ -3,7 +3,7 @@
 import { formatMemoryEntries, type MemoryEntryLite } from "./config.ts";
 import { TOPIC_AREA_MAX, type TopicState } from "../memory/session-state.ts";
 
-const CORE_HEADING = "[확정 규칙 — '벌주는 것'·'권장(방법)' 신뢰도 높음(3+). 항상 지킨다]";
+const CORE_HEADING = "[확정 규칙 — '재발 방지'·'권장(방법)' 신뢰도 높음(3+). 항상 지킨다]";
 const CORE_OUTSIDE_HEADING = "[확정 규칙 — 주제 밖, 전문은 nunchi_list(ids)로 조회. 항상 지킨다]";
 export const TOPIC_LIST_MAX = 20;
 

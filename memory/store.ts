@@ -4,12 +4,13 @@
 // v0.9.0: 범용 KV memory 테이블을 제거하고 보정 항목을 memory 테이블 하나로 통합했다.
 // task: 완결 작업 플레이북을 같은 테이블 section='task'로 축적한다. reverse는 권장(level) 전용(store 소유).
 // v0.13.5: forgive(용서하는 것) → recommend(권장). kind로 강도 권고(level)·방법 기록(method)을 나눈다.
+// punish(벌주는 것) → prevent(재발 방지): 옛 이름은 이관(SECTION_SQL)·replay(normalizePayload)·소켓 입력(server.ts의 sec)에서만 읽는다.
 import type { Database } from "bun:sqlite";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { applyTopicSchema } from "./topics.ts";
 import { promptTokens, stem } from "./tokens.ts";
 
-export type MemorySection = "punish" | "recommend" | "env" | "task" | "observe";
+export type MemorySection = "prevent" | "recommend" | "env" | "task" | "observe";
 /** 권장 항목의 종류 — level=강도 권고(과잉이었음), method=방법 기록(판단보다 결과가 좋았음·사용자가 좋다고 함) */
 export type MemoryKind = "level" | "method";
 
@@ -21,6 +22,7 @@ export function fixKind(section: MemorySection, kind: MemoryKind | null | undefi
 
 /** 옛 이벤트 payload 정규화 — events는 append-only라 고쳐 쓰지 않고 읽을 때 변환한다 */
 export function normalizePayload(p: Record<string, unknown>): Record<string, unknown> {
+  if (p.section === "punish") return { ...p, section: "prevent" };
   if (p.section !== "forgive") return p;
   return { ...p, section: "recommend", kind: p.kind ?? "level" };
 }
@@ -73,13 +75,13 @@ export function validKeywords(k: unknown): k is string {
   return items.length >= 3 && items.every((s) => s && s.length <= 40 && s.split(/\s+/).length <= 4);
 }
 
-/** 상시 주입 코어 기준: (punish OR recommend·method) AND confidence >= 3 (SKILL.md의 '높음') */
+/** 상시 주입 코어 기준: (prevent OR recommend·method) AND confidence >= 3 (SKILL.md의 '높음') */
 export const CORE_CONFIDENCE = 3;
 
 /** 코어 판정 유일 함수 — store의 coreStmt SQL과 짝이다 (대시보드 isCore도 같은 기준) */
 export function isCore(e: Pick<MemoryEntry, "section" | "kind" | "confidence">): boolean {
   return e.confidence >= CORE_CONFIDENCE &&
-    (e.section === "punish" || (e.section === "recommend" && e.kind === "method"));
+    (e.section === "prevent" || (e.section === "recommend" && e.kind === "method"));
 }
 
 /** 항목의 관계 트리 — 승격 계보(canonical) + 도메인 형제(파생) + 자유 참조(비권위) */
@@ -102,15 +104,15 @@ export interface MemoryTree {
 }
 
 const COLS = "id, section, area, rule, evidence, confidence, kind, updated_at";
-/** 재구축·이관 INSERT의 SELECT 변환 — 구 'forgive' 행이 신 CHECK에 걸리지 않게 recommend/level로 */
-const SECTION_SQL = `CASE section WHEN 'forgive' THEN 'recommend' ELSE section END`;
+/** 재구축·이관 INSERT의 SELECT 변환 — 구 'forgive'·'punish' 행이 신 CHECK에 걸리지 않게 recommend/level·prevent로 */
+const SECTION_SQL = `CASE section WHEN 'forgive' THEN 'recommend' WHEN 'punish' THEN 'prevent' ELSE section END`;
 const KIND_SQL = `CASE section WHEN 'forgive' THEN 'level' END`;
 
 /** memory 테이블 컬럼 정의 — 신규 생성과 재구축(§task 마이그레이션)이 동일 CHECK를
  *  쓰도록 한 곳에 둔다. CHECK 문자열이 두 곳에 흩어지면 안 된다. */
 const MEMORY_COLS_DDL = `
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  section TEXT NOT NULL CHECK (section IN ('punish','recommend','env','task','observe')),
+  section TEXT NOT NULL CHECK (section IN ('prevent','recommend','env','task','observe')),
   area TEXT NOT NULL,
   rule TEXT NOT NULL,
   evidence TEXT NOT NULL,
@@ -190,6 +192,21 @@ function applyMemorySchemaInner(db: Database): void {
     db.run(`
       INSERT INTO memory_new (id, section, area, rule, evidence, confidence, kind, keywords, promoted_to, refs, updated_at)
       SELECT id, ${SECTION_SQL}, area, rule, evidence, confidence, ${KIND_SQL}, keywords, promoted_to, refs, updated_at
+      FROM memory
+    `);
+    db.run(`DROP TABLE memory`);
+    db.run(`ALTER TABLE memory_new RENAME TO memory`);
+  }
+  // punish → prevent 이관: CHECK 변경 = 테이블 재구축. 앞 블록이 이미 신 DDL로 재구축했으면 'prevent'가 포함돼 건너뛴다.
+  // 여기까지 온 구 테이블은 kind 컬럼을 가진다(위 블록 이후의 스키마) — KIND_SQL을 쓰면 method가 지워지므로 kind를 그대로 옮긴다
+  const ddlPrevent = db
+    .query(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memory'`)
+    .get() as { sql: string } | null;
+  if (ddlPrevent && !ddlPrevent.sql.includes("'prevent'")) {
+    db.run(`CREATE TABLE memory_new (${MEMORY_COLS_DDL})`);
+    db.run(`
+      INSERT INTO memory_new (id, section, area, rule, evidence, confidence, kind, keywords, promoted_to, refs, updated_at)
+      SELECT id, ${SECTION_SQL}, area, rule, evidence, confidence, kind, keywords, promoted_to, refs, updated_at
       FROM memory
     `);
     db.run(`DROP TABLE memory`);
@@ -316,7 +333,7 @@ export function rebuildDerived(db: Database): void {
             [ev.ts, ev.entry_id]);
           break;
         case "reverse":
-          db.run(`UPDATE memory SET section = 'punish', kind = NULL, confidence = 1, evidence = ?, updated_at = ? WHERE id = ?`,
+          db.run(`UPDATE memory SET section = 'prevent', kind = NULL, confidence = 1, evidence = ?, updated_at = ? WHERE id = ?`,
             [p.evidence as string, ev.ts, ev.entry_id]);
           break;
         case "remove":
@@ -406,7 +423,7 @@ export function createMemoryStore(db: Database) {
   const coreStmt = db.prepare(
     // isCore()와 짝 — 조건을 바꾸면 둘 다 바꾼다
     `SELECT ${COLS} FROM memory
-     WHERE (section = 'punish' OR (section = 'recommend' AND kind = 'method')) AND confidence >= ?
+     WHERE (section = 'prevent' OR (section = 'recommend' AND kind = 'method')) AND confidence >= ?
      ORDER BY confidence DESC, updated_at DESC`
   );
   const keywordsStmt = db.prepare(
@@ -501,7 +518,7 @@ export function createMemoryStore(db: Database) {
         return true;
       })();
     },
-    /** 반전: 권장(level) 전용 — punish 이동 + 신뢰도 1 리셋 + 근거 교체.
+    /** 반전: 권장(level) 전용 — prevent 이동 + 신뢰도 1 리셋 + 근거 교체.
      *  방법 기록(method)은 edit·remove로 고치고, 그 외 섹션은 규약 위반이므로 명확한 에러로 거부한다 */
     reverse(id: number, evidence: string): boolean {
       return db.transaction(() => {
@@ -511,7 +528,7 @@ export function createMemoryStore(db: Database) {
           throw new Error("reverse는 권장(강도) 전용 — 방법 기록(method)은 edit·remove로 고친다");
         if (cur.section !== "recommend")
           throw new Error(`reverse는 권장(강도) 전용 — 대상 항목은 ${cur.section}`);
-        applyFields(cur, { section: "punish", confidence: 1, evidence, kind: null });
+        applyFields(cur, { section: "prevent", confidence: 1, evidence, kind: null });
         logEvent("reverse", id, { evidence });
         return true;
       })();
@@ -538,7 +555,7 @@ export function createMemoryStore(db: Database) {
         ORDER BY section, confidence DESC, updated_at DESC`;
       return db.prepare(sql).all(...args) as MemoryEntry[];
     },
-    /** 상시 주입 대상: 벌주는 것 고신뢰 */
+    /** 상시 주입 대상: 재발 방지·권장(방법) 고신뢰 */
     core(): MemoryEntry[] {
       return coreStmt.all(CORE_CONFIDENCE) as MemoryEntry[];
     },
@@ -756,12 +773,12 @@ export type MemoryStore = ReturnType<typeof createMemoryStore>;
 // ---- calibration.md 상호 변환 (임포트 원본 · mem:doc 내보내기 뷰) ----
 
 const SECTION_OF: [RegExp, MemorySection][] = [
-  [/벌주는/, "punish"],
+  [/벌주는|재발 방지/, "prevent"], // '벌주는'은 옛 calibration.md의 제목
   [/용서|권장/, "recommend"],
   [/특이사항/, "env"],
 ];
 const SECTION_TITLE: Record<MemorySection, string> = {
-  punish: "벌주는 것 (반드시 한다)",
+  prevent: "재발 방지 (반드시 한다)",
   recommend: "권장 (이렇게 한다)",
   env: "환경 특이사항",
   task: "작업 기록",
@@ -815,7 +832,7 @@ export function renderMemoryDoc(store: MemoryStore, projectName: string): string
   if (!all.length) return null;
   const label = (c: number) => (c >= CORE_CONFIDENCE ? `높음(${c})` : c === 2 ? "중간(2)" : `낮음(${c})`);
   const parts = [`# 보정 — ${projectName}`];
-  for (const sec of ["punish", "recommend", "env", "task", "observe"] as MemorySection[]) {
+  for (const sec of ["prevent", "recommend", "env", "task", "observe"] as MemorySection[]) {
     const rows = all.filter((e) => e.section === sec);
     if (!rows.length) continue;
     parts.push("", `## ${SECTION_TITLE[sec]}`);

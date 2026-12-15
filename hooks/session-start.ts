@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // nunchi SessionStart hook (Bun)
-// 보정 DB의 규약 요약 + 코어('벌주는 것' 신뢰도 3+)를 세션 컨텍스트에 조용히 주입한다.
+// 보정 DB의 규약 요약 + 코어('재발 방지'·'권장(방법)' 신뢰도 3+)를 세션 컨텍스트에 별도 표시 없이 주입한다.
 // startup / resume / clear / compact 모두에서 실행 (matcher 미지정 = 전체).
 // 서버 스폰·external-address·핸드셰이크는 전부 connectMemory가 담당한다.
 import { mkdirSync } from "node:fs";
@@ -127,11 +127,11 @@ if (isPonytailEnabled(projectDir)) {
   const priority = cfg["policy-priority"];
   if (priority === "nunchi") {
     lines.push(
-      "[nunchi] ponytail 활성 (사용자 결정: nunchi 우선). 작업 강도 판단이 충돌하면 보정 DB가 ponytail의 최소화 규칙보다 우선한다. 특히 코어 항목('벌주는 것'·'권장(방법)' 3+)은 항상 지킨다."
+      "[nunchi] ponytail 활성 (사용자 결정: nunchi 우선). 작업 강도 판단이 충돌하면 보정 DB가 ponytail의 최소화 규칙보다 우선한다. 특히 코어 항목('재발 방지'·'권장(방법)' 3+)은 항상 지킨다."
     );
   } else if (priority === "ponytail") {
     lines.push(
-      "[nunchi] ponytail 활성 (사용자 결정: ponytail 우선). 작업 강도 판단이 충돌하면 ponytail의 최소화 규칙을 따른다. 단 코어 항목(신뢰도 높음(3+)의 '벌주는 것'·'권장(방법)')은 실제 사고 기록이거나 반복 확인된 사용자 선호이므로 예외로 지키고, 생략이 사고로 이어지면 반전 규칙대로 기록한다."
+      "[nunchi] ponytail 활성 (사용자 결정: ponytail 우선). 작업 강도 판단이 충돌하면 ponytail의 최소화 규칙을 따른다. 단 코어 항목(신뢰도 높음(3+)의 '재발 방지'·'권장(방법)')은 실제 사고 기록이거나 반복 확인된 사용자 선호이므로 예외로 지키고, 생략이 사고로 이어지면 반전 규칙대로 기록한다."
     );
   } else {
     lines.push(

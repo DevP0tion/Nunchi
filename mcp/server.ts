@@ -44,8 +44,8 @@ const fail = (e: unknown) => ({
 });
 
 const section = z
-  .enum(["punish", "recommend", "env", "task", "observe"])
-  .describe("punish=벌주는 것(반드시 한다), recommend=권장(이렇게 한다 — kind로 강도 권고·방법 기록 구분), env=환경 특이사항, task=작업 기록(완결 작업 플레이북), observe=관찰(검증되지 않은 판단 어긋남 의심 신호 — 자동 불러오기 제외, 반복 확인 시 update action: promote로 승격)");
+  .enum(["prevent", "recommend", "env", "task", "observe"])
+  .describe("prevent=재발 방지(반드시 한다), recommend=권장(이렇게 한다 — kind로 강도 권고·방법 기록 구분), env=환경 특이사항, task=작업 기록(완결 작업 플레이북), observe=관찰(검증되지 않은 판단 어긋남 의심 신호 — 자동 불러오기 제외, 반복 확인 시 update action: promote로 승격)");
 
 // 필드 길이 상한 — 매 메시지 자동 주입(보정 3 + 작업 2건)이 additionalContext 상한 안에 들도록 기록 시점에 묶는다
 const area = z.string().max(100).describe('"[영역: 짧은 상황 서술]" 형식, 100자 이내');
@@ -83,14 +83,14 @@ const SIMILAR_NEXT =
   "같은 신호이고 후보가 미승격 관찰: 방금 것도 관찰이면 nunchi_update(promote, id: 후보, sources: [새 id], 새 항목 내용), " +
   "방금 것이 보정 항목·작업 기록이면 nunchi_update(promote, id: 후보, into: 새 id). " +
   "같은 신호이고 방금 것이 관찰·후보가 보정 항목: nunchi_update(promote, id: 새 id, into: 후보) 후 confirm(후보). " +
-  "같은 규칙의 중복: confirm(후보) 후 remove(새 id) — 방금 것이 '벌주는 것'이면 사용자에게 확인받고 지운다. " +
+  "같은 규칙의 중복: confirm(후보) 후 remove(새 id) — 방금 것이 '재발 방지'면 사용자에게 확인받고 지운다. " +
   "후속·관련: nunchi_update(link, id: 새 id, refs: [후보]). 무관하면 조치 없음.";
 
 server.registerTool(
   "nunchi_record",
   {
     description:
-      "판단 어긋남(에이전트의 판단과 실제 결과의 불일치)을 보정 DB에 신규 기록한다. 과잉이었음→recommend(kind: level), 판단보다 결과가 좋았음·사용자가 좋다고 함→recommend(kind: method), 과소였음→punish, 환경 특이사항→env. 근거는 반드시 실제 사건 1줄(YYYY-MM-DD 포함) — 일반론 금지. 같은 규칙이 이미 있으면 대신 nunchi_update(confirm)를 쓸 것. 완결된 작업의 플레이북은 section: task로 기록한다 — area='[작업유형: 상황]', rule='접근: 절차 / 주의: 함정', evidence='YYYY-MM-DD 결과 1줄'. 유사 task 항목이 이미 있으면 record 대신 nunchi_update(edit 교정 / confirm 재확인). 검증되지 않은 어긋남 의심은 section: observe로 관찰만 남긴다(부담 없음, 자동 불러오기 제외) — 관련 기존 항목이 있으면 parent로 계보를 연결한다. 응답에 similar(area가 비슷한 기존 항목, 관찰 포함)가 오면 next 안내대로 승격·연결한다. 맞는 주제가 있으면 topics(주제 이름)로 태그한다 — 지정하지 않으면 태그 없이 기록되고, 없는 이름은 기록 전체가 거부되며 비슷한 주제를 알려 준다(새로 만들려면 new_topics: true).",
+      "판단 어긋남(에이전트의 판단과 실제 결과의 불일치)을 보정 DB에 신규 기록한다. 과잉이었음→recommend(kind: level), 판단보다 결과가 좋았음·사용자가 좋다고 함→recommend(kind: method), 과소였음→prevent, 환경 특이사항→env. 근거는 반드시 실제 사건 1줄(YYYY-MM-DD 포함) — 일반론 금지. 같은 규칙이 이미 있으면 대신 nunchi_update(confirm)를 쓸 것. 완결된 작업의 플레이북은 section: task로 기록한다 — area='[작업유형: 상황]', rule='접근: 절차 / 주의: 함정', evidence='YYYY-MM-DD 결과 1줄'. 유사 task 항목이 이미 있으면 record 대신 nunchi_update(edit 교정 / confirm 재확인). 검증되지 않은 어긋남 의심은 section: observe로 관찰만 남긴다(부담 없음, 자동 불러오기 제외) — 관련 기존 항목이 있으면 parent로 계보를 연결한다. 응답에 similar(area가 비슷한 기존 항목, 관찰 포함)가 오면 next 안내대로 승격·연결한다. 맞는 주제가 있으면 topics(주제 이름)로 태그한다 — 지정하지 않으면 태그 없이 기록되고, 없는 이름은 기록 전체가 거부되며 비슷한 주제를 알려 준다(새로 만들려면 new_topics: true).",
     inputSchema: {
       section,
       area,
@@ -130,7 +130,7 @@ server.registerTool(
   "nunchi_update",
   {
     description:
-      "기존 항목 갱신. confirm=재확인(신뢰도 +1, 날짜 갱신 — task는 다른 작업에서 플레이북을 다시 써서 그대로 유효했을 때), reverse=반전 규칙('권장(강도)'을 따르다 사고 → punish로 이동+신뢰도 1 리셋+근거 교체, evidence 필수, recommend·level 전용 — 방법 기록(method)과 task는 edit·remove), edit=필드 수정(task 플레이북 절차 교정도 edit — 절차를 고치면 신뢰도는 1로 돌아간다. 신뢰도는 confirm으로만 오른다), remove=정제 삭제('벌주는 것'은 사용자 확인 없이 삭제 금지), promote=관찰 승격(id=대표 관찰, sources로 추가 관찰, 새 항목의 section/area/rule/evidence 필수 — 출처가 계보로 보존된다. into를 주면 새 항목을 만들지 않고 기존 항목으로 흡수한다 — 이미 기록한 항목과 같은 신호의 관찰을 묶을 때, section 등 불필요), link=자유 참조 연결(refs 필수).",
+      "기존 항목 갱신. confirm=재확인(신뢰도 +1, 날짜 갱신 — task는 다른 작업에서 플레이북을 다시 써서 그대로 유효했을 때), reverse=반전 규칙('권장(강도)'을 따르다 사고 → prevent로 이동+신뢰도 1 리셋+근거 교체, evidence 필수, recommend·level 전용 — 방법 기록(method)과 task는 edit·remove), edit=필드 수정(task 플레이북 절차 교정도 edit — 절차를 고치면 신뢰도는 1로 돌아간다. 신뢰도는 confirm으로만 오른다), remove=정제 삭제('재발 방지'는 사용자 확인 없이 삭제 금지), promote=관찰 승격(id=대표 관찰, sources로 추가 관찰, 새 항목의 section/area/rule/evidence 필수 — 출처가 계보로 보존된다. into를 주면 새 항목을 만들지 않고 기존 항목으로 흡수한다 — 이미 기록한 항목과 같은 신호의 관찰을 묶을 때, section 등 불필요), link=자유 참조 연결(refs 필수).",
     inputSchema: {
       id: z.number().int(),
       action: z.enum(["confirm", "reverse", "edit", "remove", "promote", "link"]),
@@ -169,7 +169,7 @@ server.registerTool(
       }
       if (action === "reverse") {
         if (!f.evidence) return fail("reverse에는 evidence(새 사건 1줄)가 필수다");
-        // §5.4 서버 검증 경유 — 권장(level) 아닌 대상(method·env·punish·task)은 서버가 거부한다
+        // §5.4 서버 검증 경유 — 권장(level) 아닌 대상(method·env·prevent·task)은 서버가 거부한다
         return ok({ updated: await m.update(id, { reverse: true, evidence: f.evidence }) });
       }
       return ok({ updated: await m.update(id, f) });

@@ -115,7 +115,7 @@ export interface MemoryClient {
     }
   ): Promise<(MemoryEntry & { topic?: boolean })[]>;
   list(opts?: { section?: MemorySection; minConfidence?: number; withObserve?: boolean; ids?: number[] }): Promise<MemoryEntry[]>;
-  /** 상시 주입 코어: 벌주는 것·권장(방법) 신뢰도 높음(3+) */
+  /** 상시 주입 코어: 재발 방지·권장(방법) 신뢰도 높음(3+) */
   core(): Promise<MemoryEntry[]>;
   /** 마지막 기록 시각 — Stop hook 점검용 */
   stamp(): Promise<string | null>;

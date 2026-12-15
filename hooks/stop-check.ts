@@ -43,7 +43,7 @@ interface State {
   agents: number;
   /** 작업 기록(task) 신규·갱신이 있었다 */
   taskRec: boolean;
-  /** 그 밖의 기록·갱신(벌주는 것·권장·환경·관찰)이 있었다 */
+  /** 그 밖의 기록·갱신(재발 방지·권장·환경·관찰)이 있었다 */
   calRec: boolean;
   /** 자동 주입된 보정 항목 id → 라벨 (작업 기록 제외) */
   injected: Record<string, string>;

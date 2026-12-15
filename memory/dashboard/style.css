@@ -2,7 +2,7 @@
    층: base(Mica 자리, 탐색·제목 표시줄) → layer(콘텐츠 영역) → card.
    모서리: 겹쳐 뜨는 것(콘텐츠 영역·대화상자) 8px, 화면 안 요소(카드·컨트롤·막대) 4px — Windows 11 geometry 지침.
    토큰 우선: 색은 전부 :root 커스텀 프로퍼티, 다크는 미디어쿼리에서 토큰만 재정의.
-   섹션 색(punish/recommend/env/task/observe)은 dataviz 검증 통과 팔레트 — 텍스트에는 쓰지 않고
+   섹션 색(prevent/recommend/env/task/observe)은 dataviz 검증 통과 팔레트 — 텍스트에는 쓰지 않고
    도트 마크·구성 막대에만 쓴다 (라벨 텍스트가 항상 동반되므로 색맹·저대비에서도 식별 가능). */
 :root {
   color-scheme: light dark;
@@ -27,7 +27,7 @@
   --on-accent: #ffffff;
   --smoke: rgba(0, 0, 0, 0.3); /* 모달 대화상자 뒤 배경 */
   --shadow-dialog: 0 32px 64px rgba(0, 0, 0, 0.19), 0 2px 21px rgba(0, 0, 0, 0.15);
-  --sec-punish: #e34948;
+  --sec-prevent: #e34948;
   --sec-recommend: #1baf7a;
   --sec-env: #2a78d6;
   --sec-task: #eda100; /* dataviz slot3 yellow — red/aqua/blue와 CVD 구별(worst ΔE 37.7), 도트+라벨 relief */
@@ -62,7 +62,7 @@
     --on-accent: #000000;
     --smoke: rgba(0, 0, 0, 0.45);
     --shadow-dialog: 0 32px 64px rgba(0, 0, 0, 0.37), 0 2px 21px rgba(0, 0, 0, 0.37);
-    --sec-punish: #e66767;
+    --sec-prevent: #e66767;
     --sec-recommend: #199e70;
     --sec-env: #3987e5;
     --sec-task: #c98500; /* dataviz slot3 yellow(dark) — worst adjacent ΔE 35.9, 대비 ≥3:1 */
@@ -318,7 +318,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   transition: flex-grow 0.3s var(--ease), opacity 0.167s;
 }
 .comp-bar i.off { opacity: 0.25; }
-.sec-punish { background: var(--sec-punish); }
+.sec-prevent { background: var(--sec-prevent); }
 .sec-recommend { background: var(--sec-recommend); }
 .sec-env { background: var(--sec-env); }
 .sec-task { background: var(--sec-task); }

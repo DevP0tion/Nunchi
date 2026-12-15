@@ -162,7 +162,7 @@ var init_config = __esm(() => {
     "policy-priority": null
   };
   SECTION_LABEL = {
-    punish: "\uBC8C\uC8FC\uB294 \uAC83",
+    prevent: "\uC7AC\uBC1C \uBC29\uC9C0",
     recommend: "\uAD8C\uC7A5",
     env: "\uD658\uACBD \uD2B9\uC774\uC0AC\uD56D",
     task: "\uC791\uC5C5 \uAE30\uB85D"
@@ -4511,7 +4511,7 @@ function inWorkspace(projectDir, folders, filePath) {
 }
 
 // hooks/topic.ts
-var CORE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 '\uBC8C\uC8FC\uB294 \uAC83'\xB7'\uAD8C\uC7A5(\uBC29\uBC95)' \uC2E0\uB8B0\uB3C4 \uB192\uC74C(3+). \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
+var CORE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 '\uC7AC\uBC1C \uBC29\uC9C0'\xB7'\uAD8C\uC7A5(\uBC29\uBC95)' \uC2E0\uB8B0\uB3C4 \uB192\uC74C(3+). \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
 var CORE_OUTSIDE_HEADING = "[\uD655\uC815 \uADDC\uCE59 \u2014 \uC8FC\uC81C \uBC16, \uC804\uBB38\uC740 nunchi_list(ids)\uB85C \uC870\uD68C. \uD56D\uC0C1 \uC9C0\uD0A8\uB2E4]";
 var TOPIC_LIST_MAX = 20;
 var TOPIC_CLEARED = "[nunchi] \uD604\uC7AC \uC8FC\uC81C \uC5C6\uC74C \u2014 \uC774\uC804\uC5D0 \uC8FC\uC785\uB41C \uC8FC\uC81C \uBE14\uB85D\uC740 \uBB34\uD6A8";

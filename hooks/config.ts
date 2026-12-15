@@ -199,7 +199,7 @@ export interface MemoryEntryLite {
 }
 
 export const SECTION_LABEL: Record<string, string> = {
-  punish: "벌주는 것",
+  prevent: "재발 방지",
   recommend: "권장",
   env: "환경 특이사항",
   task: "작업 기록",

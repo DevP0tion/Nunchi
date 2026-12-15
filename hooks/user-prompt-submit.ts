@@ -3,7 +3,7 @@
 // 프롬프트 어절로 보정 DB를 검색해 관련 항목만 조용히 주입한다.
 // 문구 다듬기·짧은 승인은 검색하지 않고, 같은 세션에 이미 실은 항목은 다시 싣지 않는다.
 // 매 메시지 경로 — 서버 미기동이면 스폰하지 않고 즉시 통과한다 (noSpawn).
-// 코어(벌주는 것 3+)는 SessionStart가 이미 주입했으므로 제외(excludeCore).
+// 코어(재발 방지·권장(방법) 3+)는 SessionStart가 이미 주입했으므로 제외(excludeCore).
 import { readStdinJson, formatMemoryEntries, hookProjectDir, loadConfig, resolveDocDir } from "./config.ts";
 import { formatRecommendBlock, formatTopicsBlock } from "./topic.ts";
 import { readDelivered, readInjected, writeDelivered, writeInjected } from "../memory/session-state.ts";
@@ -74,7 +74,7 @@ try {
         // sessionId: 활성 주제의 태그 기억을 먼저 채운다 (그 행은 topic: true)
         const t = oldTopicId != null ? { topicId: oldTopicId } : sid ? { sessionId: String(sid) } : {};
         const [cal, tasks] = await Promise.all([
-          mem.search(tokens, { limit: 3, excludeCore: true, sections: ["punish", "recommend", "env"], strict: true, ...t }),
+          mem.search(tokens, { limit: 3, excludeCore: true, sections: ["prevent", "recommend", "env"], strict: true, ...t }),
           mem.search(tokens, { limit: 2, sections: ["task"], strict: true, ...t }),
         ]);
         // 같은 세션에 이미 실은 항목은 뺀다 (그 뒤 내용이 바뀐 항목은 다시 싣는다)

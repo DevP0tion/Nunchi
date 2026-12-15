@@ -17,7 +17,7 @@ test(
       expect(await mem.stamp()).toBe(null);
       expect(await mem.doc()).toBe(null); // 빈 DB — mem:doc도 null
       const id = await mem.add({
-        section: "punish", area: "[배포: CI]", rule: "배포 전 캐시 키 확인",
+        section: "prevent", area: "[배포: CI]", rule: "배포 전 캐시 키 확인",
         evidence: "2026-06-12 배포 실패", confidence: 3,
       });
       const low = await mem.add({
@@ -28,7 +28,7 @@ test(
       expect((await mem.core()).map((e) => e.id)).toEqual([id]);
       expect((await mem.search(["배포"], { excludeCore: true })).length).toBe(0);
       expect((await mem.search(["테스트 생략"])).map((e) => e.id)).toEqual([low]);
-      expect((await mem.list({ section: "punish" })).length).toBe(1);
+      expect((await mem.list({ section: "prevent" })).length).toBe(1);
       expect(await mem.doc()).toContain("### [배포: CI]"); // mem:doc이 DB에서 렌더링
       expect(await mem.update(low, { confirm: true })).toBe(true);
       expect((await mem.list({ minConfidence: 2 })).length).toBe(2);
@@ -79,9 +79,9 @@ test(
       expect((await mem.search(["테스트"], { sections: ["task"] })).map((e) => e.id)).toEqual([t]);
       // 단수 section 하위호환 (구 클라이언트 페이로드) — 서버가 [p.section]으로 매핑, 구 이름 forgive는 recommend로
       expect((await mem.search(["테스트"], { section: "forgive" } as never)).map((e) => e.id)).toEqual([f]);
-      // reverse 왕복: 권장(level) → punish·신뢰도1·근거 교체
+      // reverse 왕복: 권장(level) → prevent·신뢰도1·근거 교체
       expect(await mem.update(f, { reverse: true, evidence: "2026-07-09 생략했다 사고" })).toBe(true);
-      const rev = (await mem.list({ section: "punish" }))[0];
+      const rev = (await mem.list({ section: "prevent" }))[0];
       expect(rev.confidence).toBe(1);
       expect(rev.evidence).toBe("2026-07-09 생략했다 사고");
       // reverse에 evidence 누락 → 에러
@@ -129,7 +129,7 @@ test(
       expect(ex.count).toBe(6); // observe×2 + promote + add + link + add(키워드)
       expect(ex.jsonl.split("\n").length).toBe(6);
       // 잘못된 promote는 소켓 에러로 전달
-      await expect(mem.promote([o1], { section: "punish", area: "[x]", rule: "r", evidence: "e" })).rejects.toThrow();
+      await expect(mem.promote([o1], { section: "prevent", area: "[x]", rule: "r", evidence: "e" })).rejects.toThrow();
     } finally {
       await mem.shutdown();
       await rmProject(A);
@@ -193,9 +193,17 @@ test(
       expect(await mem.update(m, { kind: "level" })).toBe(true);
       expect((await mem.search(["리뷰 요청"]))[0].kind).toBe("level");
       // update section forgive 입력도 recommend로
-      const p = await mem.add({ section: "punish", area: "[a: b]", rule: "r", evidence: "e" });
+      const p = await mem.add({ section: "prevent", area: "[a: b]", rule: "r", evidence: "e" });
       expect(await mem.update(p, { section: "forgive" as never })).toBe(true);
       expect((await mem.list({ section: "recommend" })).map((e) => e.id)).toContain(p);
+      // 구 클라이언트의 punish 입력 — add·search(sections·단수 section)·list·update 모두 prevent로
+      const u = await mem.add({ section: "punish" as never, area: "[배포: 게이트]", rule: "배포 게이트 유지", evidence: "2026-12-15 사고" });
+      expect((await mem.list({ section: "prevent" })).map((e) => e.id)).toEqual([u]);
+      expect((await mem.list({ section: "punish" as never })).map((e) => e.id)).toEqual([u]);
+      expect((await mem.search(["배포 게이트"], { sections: ["punish" as never] })).map((e) => e.id)).toEqual([u]);
+      expect((await mem.search(["배포 게이트"], { section: "punish" } as never)).map((e) => e.id)).toEqual([u]);
+      expect(await mem.update(p, { section: "punish" as never })).toBe(true);
+      expect((await mem.list({ section: "prevent" })).map((e) => e.id).sort()).toEqual([p, u].sort());
     } finally {
       await mem.shutdown();
       await rmProject(A);

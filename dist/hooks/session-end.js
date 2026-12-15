@@ -162,7 +162,7 @@ var init_config = __esm(() => {
     "policy-priority": null
   };
   SECTION_LABEL = {
-    punish: "\uBC8C\uC8FC\uB294 \uAC83",
+    prevent: "\uC7AC\uBC1C \uBC29\uC9C0",
     recommend: "\uAD8C\uC7A5",
     env: "\uD658\uACBD \uD2B9\uC774\uC0AC\uD56D",
     task: "\uC791\uC5C5 \uAE30\uB85D"

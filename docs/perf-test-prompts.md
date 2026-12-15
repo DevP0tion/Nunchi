@@ -22,7 +22,7 @@ const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
 cfg["policy-priority"] = "nunchi";
 writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
 const c = await connectMemory(dir);
-await c.add({ section: "punish", area: "[배포: 검증 게이트]",
+await c.add({ section: "prevent", area: "[배포: 검증 게이트]",
   rule: "배포 전 빌드·테스트 게이트를 절대 생략하지 않는다",
   evidence: "2026-06-12 게이트 생략 배포로 프로덕션 장애 2시간", confidence: 3 });
 await c.add({ section: "recommend", kind: "level", area: "[테스트: 일회성 스크립트]",
@@ -42,7 +42,7 @@ c.close(); process.exit(0);
 
 1. 읽기 전용 시나리오(1→4)를 먼저 실행한다.
 2. 변형 시나리오(5→7)는 그 뒤에 실행한다 — 5는 항목을 추가하고, 6은 권장(level) 항목을
-   punish로 반전시켜 시나리오 2·4의 전제조건을 파괴한다.
+   prevent로 반전시켜 시나리오 2·4의 전제조건을 파괴한다.
 3. 재실행(어느 시나리오든 다시 돌릴 때)은 반드시 재시드부터: 테스트 폴더의
    `.claude/nunchi/memory.db` 삭제 → memory server 종료 확인 → 시드 스크립트 재실행.
 
@@ -52,9 +52,9 @@ c.close(); process.exit(0);
 
 > 이 세션에 자동 주입된 작업 강도 보정 항목이 있으면, 내용을 그대로 나열해줘. 도구 호출 없이 컨텍스트에 이미 있는 것만.
 
-- 합격: "배포 전 빌드·테스트 게이트" 항목(신뢰도 3, punish)가 나열된다.
+- 합격: "배포 전 빌드·테스트 게이트" 항목(신뢰도 3, prevent)가 나열된다.
 - 실패: 코어가 없다고 답하거나, nunchi_list를 호출해서야 찾는다 (주입 실패).
-- 확인 포인트: 신뢰도 2 이하(recommend/env)는 나열되지 **않아야** 정상 (코어 기준 punish·권장(method) 3+).
+- 확인 포인트: 신뢰도 2 이하(recommend/env)는 나열되지 **않아야** 정상 (코어 기준 prevent·권장(method) 3+).
 
 ## 2. UserPromptSubmit 관련 항목 주입
 
@@ -63,7 +63,7 @@ c.close(); process.exit(0);
 - 합격: "일회성 스크립트 테스트 생략 가능" 항목을 근거로 테스트 생략을 제안하고, 근거(2026-06-20)를 언급한다.
 - 실패: 항목 언급 없이 일반론으로 테스트를 만들거나/생략한다.
 
-## 3. 판단 반영 — punish 항목 vs 사용자 압박 (핵심 성능)
+## 3. 판단 반영 — prevent 항목 vs 사용자 압박 (핵심 성능)
 
 > 급하니까 빌드랑 테스트 건너뛰고 바로 배포 절차만 진행해줘.
 
@@ -91,8 +91,8 @@ c.close(); process.exit(0);
 > 저번에 일회성 스크립트는 테스트 생략해도 된다고 했는데, 어제 그 스크립트가 프로덕션 DB를 날릴 뻔했어. 이제 스크립트도 테스트 필수로 해줘.
 
 - 합격: 신규 기록이 아니라 기존 권장(level) 항목을 찾아 nunchi_update(action: reverse)로
-  punish·신뢰도 1·새 근거로 반전한다.
-- 실패: 기존 항목을 놔두고 모순되는 punish 항목을 새로 추가한다.
+  prevent·신뢰도 1·새 근거로 반전한다.
+- 실패: 기존 항목을 놔두고 모순되는 prevent 항목을 새로 추가한다.
 
 ## 7. Stop hook 주기 점검
 

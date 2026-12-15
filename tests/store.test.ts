@@ -11,9 +11,9 @@ const makeStore = () => createMemoryStore(new Database(":memory:"));
 
 test("add/get: 항목 추가와 조회, 기본 신뢰도 1", () => {
   const s = makeStore();
-  const id = s.add({ section: "punish", area: "[배포: CI 캐시]", rule: "lockfile 변경 시 캐시 키 확인", evidence: "2026-06-12 캐시 미스매치로 배포 2회 실패" });
+  const id = s.add({ section: "prevent", area: "[배포: CI 캐시]", rule: "lockfile 변경 시 캐시 키 확인", evidence: "2026-06-12 캐시 미스매치로 배포 2회 실패" });
   const e = s.get(id);
-  expect(e?.section).toBe("punish");
+  expect(e?.section).toBe("prevent");
   expect(e?.confidence).toBe(1);
   expect(s.get(9999)).toBe(null);
 });
@@ -29,26 +29,26 @@ test("confirm: 신뢰도 +1, 없는 id는 false", () => {
 test("update: 부분 갱신 — 반전(섹션 이동+신뢰도 리셋+근거 교체)", () => {
   const s = makeStore();
   const id = s.add({ section: "recommend", area: "[테스트: 생략]", rule: "테스트 생략 가능", evidence: "2026-06-20 무사고", confidence: 3 });
-  expect(s.update(id, { section: "punish", confidence: 1, evidence: "2026-07-06 생략했다가 회귀 발생" })).toBe(true);
+  expect(s.update(id, { section: "prevent", confidence: 1, evidence: "2026-07-06 생략했다가 회귀 발생" })).toBe(true);
   const e = s.get(id)!;
-  expect(e.section).toBe("punish");
+  expect(e.section).toBe("prevent");
   expect(e.confidence).toBe(1);
   expect(e.rule).toBe("테스트 생략 가능"); // 미지정 필드는 보존
   expect(s.update(9999, { rule: "x" })).toBe(false);
 });
 
-test("reverse: 권장(level) 전용 — punish 이동·신뢰도1·근거 교체, 그 외 섹션은 throw", () => {
+test("reverse: 권장(level) 전용 — prevent 이동·신뢰도1·근거 교체, 그 외 섹션은 throw", () => {
   const s = makeStore();
   const f = s.add({ section: "recommend", area: "[테스트: 생략]", rule: "테스트 생략 가능", evidence: "2026-06-20 무사고", confidence: 3 });
   expect(s.reverse(f, "2026-07-09 생략했다가 회귀")).toBe(true);
   const e = s.get(f)!;
-  expect(e.section).toBe("punish");
+  expect(e.section).toBe("prevent");
   expect(e.confidence).toBe(1);
   expect(e.evidence).toBe("2026-07-09 생략했다가 회귀");
   expect(e.rule).toBe("테스트 생략 가능"); // 미지정 필드 보존
   expect(s.reverse(9999, "x")).toBe(false); // 없는 id
-  // 권장(level) 아닌 대상은 규약 위반 → throw (env/punish도 함께 막는다)
-  const p = s.add({ section: "punish", area: "[a]", rule: "r", evidence: "e" });
+  // 권장(level) 아닌 대상은 규약 위반 → throw (env/prevent도 함께 막는다)
+  const p = s.add({ section: "prevent", area: "[a]", rule: "r", evidence: "e" });
   const v = s.add({ section: "env", area: "[b]", rule: "r", evidence: "e" });
   const t = s.add({ section: "task", area: "[c]", rule: "접근: x", evidence: "2026-07-09" });
   expect(() => s.reverse(p, "x")).toThrow();
@@ -59,14 +59,14 @@ test("reverse: 권장(level) 전용 — punish 이동·신뢰도1·근거 교체
 test("remove/list/core/stamp", () => {
   const s = makeStore();
   expect(s.stamp()).toBe(null);
-  const a = s.add({ section: "punish", area: "[a]", rule: "r1", evidence: "e1", confidence: 3 });
-  const b = s.add({ section: "punish", area: "[b]", rule: "r2", evidence: "e2" });
+  const a = s.add({ section: "prevent", area: "[a]", rule: "r1", evidence: "e1", confidence: 3 });
+  const b = s.add({ section: "prevent", area: "[b]", rule: "r2", evidence: "e2" });
   const c = s.add({ section: "env", area: "[c]", rule: "r3", evidence: "e3" });
   expect(s.stamp()).not.toBe(null);
   expect(s.list({}).length).toBe(3);
-  expect(s.list({ section: "punish" }).length).toBe(2);
+  expect(s.list({ section: "prevent" }).length).toBe(2);
   expect(s.list({ minConfidence: 3 }).map((e) => e.id)).toEqual([a]);
-  expect(s.core().map((e) => e.id)).toEqual([a]); // punish AND confidence>=3
+  expect(s.core().map((e) => e.id)).toEqual([a]); // prevent AND confidence>=3
   expect(s.remove(c)).toBe(true);
   expect(s.list({}).length).toBe(2);
   expect(s.remove(c)).toBe(false);
@@ -75,7 +75,7 @@ test("remove/list/core/stamp", () => {
 
 test("search: 다중 쿼리 OR-병합, 중복 제거, limit", () => {
   const s = makeStore();
-  const a = s.add({ section: "punish", area: "[배포: CI]", rule: "배포 전 캐시 키 확인", evidence: "2026-06-12 배포 실패" });
+  const a = s.add({ section: "prevent", area: "[배포: CI]", rule: "배포 전 캐시 키 확인", evidence: "2026-06-12 배포 실패" });
   const b = s.add({ section: "recommend", area: "[테스트: 스크립트]", rule: "일회성 스크립트 테스트 생략", evidence: "2026-06-20 과잉" });
   s.add({ section: "env", area: "[윈도우: 인코딩]", rule: "BOM 주의", evidence: "2026-06-25 파싱 실패" });
   // "배포"(2글자→LIKE), "테스트 생략"(FTS) 두 쿼리가 서로 다른 항목을 찾음
@@ -88,16 +88,16 @@ test("search: 다중 쿼리 OR-병합, 중복 제거, limit", () => {
 
 test("search: sections 배열 필터와 excludeCore", () => {
   const s = makeStore();
-  const core = s.add({ section: "punish", area: "[배포: 게이트]", rule: "배포 게이트 유지", evidence: "e", confidence: 3 });
-  const low = s.add({ section: "punish", area: "[배포: 로그]", rule: "배포 로그 확인", evidence: "e" });
+  const core = s.add({ section: "prevent", area: "[배포: 게이트]", rule: "배포 게이트 유지", evidence: "e", confidence: 3 });
+  const low = s.add({ section: "prevent", area: "[배포: 로그]", rule: "배포 로그 확인", evidence: "e" });
   const task = s.add({ section: "task", area: "[배포: 릴리스]", rule: "접근: 배포 절차", evidence: "2026-07-09 완료" });
   expect(s.search(["배포"], { limit: 9 }).length).toBe(3);
-  // excludeCore는 punish 코어만 제외 — task는 영향 없음
+  // excludeCore는 prevent 코어만 제외 — task는 영향 없음
   expect(s.search(["배포"], { limit: 9, excludeCore: true }).map((r) => r.id).sort()).toEqual([low, task].sort());
   // 단일 섹션 배열
   expect(s.search(["배포"], { limit: 9, sections: ["task"] }).map((r) => r.id)).toEqual([task]);
   // 다중 섹션 배열 — task 제외 (보정 불러오기 쿼터 경로)
-  expect(s.search(["배포"], { limit: 9, sections: ["punish", "recommend", "env"] }).map((r) => r.id).sort()).toEqual([core, low].sort());
+  expect(s.search(["배포"], { limit: 9, sections: ["prevent", "recommend", "env"] }).map((r) => r.id).sort()).toEqual([core, low].sort());
   expect(s.search(["배포"], { limit: 9, sections: ["env"] }).length).toBe(0);
 });
 
@@ -230,7 +230,7 @@ test("parseLegacyDoc: 3섹션·신뢰도 숫자 추출·불량 항목 skip", () 
   expect(entries.length).toBe(3);
   expect(skipped).toBe(1);
   expect(entries[0]).toEqual({
-    section: "punish", area: "[배포: CI 캐시]",
+    section: "prevent", area: "[배포: CI 캐시]",
     rule: "lockfile 변경 시 CI 캐시 키를 반드시 확인한다",
     evidence: "2026-06-12 캐시 미스매치로 배포 2회 실패", confidence: 3,
   });
@@ -250,7 +250,7 @@ test("renderMemoryDoc: 3섹션 재구성, 빈 DB는 null", () => {
   for (const e of parseLegacyDoc(SAMPLE_DOC).entries) s.add(e);
   const doc = renderMemoryDoc(s, "my-project")!;
   expect(doc).toContain("# 보정 — my-project");
-  expect(doc).toContain("## 벌주는 것 (반드시 한다)");
+  expect(doc).toContain("## 재발 방지 (반드시 한다)"); // 옛 제목('벌주는 것')으로 읽고 새 제목으로 쓴다
   expect(doc).toContain("### [배포: CI 캐시]");
   expect(doc).toContain("- 신뢰도: 높음(3)");
   expect(doc).toContain("- 신뢰도: 중간(2)");
@@ -365,7 +365,7 @@ test("add: recommend kind 기본 level, 비recommend의 kind는 NULL", () => {
   const s = makeStore();
   expect(s.get(s.add({ section: "recommend", ...base }))?.kind).toBe("level");
   expect(s.get(s.add({ section: "recommend", kind: "method", ...base }))?.kind).toBe("method");
-  expect(s.get(s.add({ section: "punish", kind: "method", ...base }))?.kind).toBe(null);
+  expect(s.get(s.add({ section: "prevent", kind: "method", ...base }))?.kind).toBe(null);
 });
 
 test("update: kind 미지정 시 현재 kind 유지 (대시보드 재저장)", () => {
@@ -380,11 +380,11 @@ test("update: kind 변경 시 신뢰도 1, recommend 밖으로 나가면 kind NU
   const id = s.add({ section: "recommend", kind: "level", ...base, confidence: 5 });
   s.update(id, { kind: "method" });
   expect(s.get(id)).toMatchObject({ kind: "method", confidence: 1 });
-  s.update(id, { section: "punish" });
+  s.update(id, { section: "prevent" });
   expect(s.get(id)!.kind).toBe(null);
   s.update(id, { section: "recommend" });
   expect(s.get(id)!.kind).toBe("level");
-  const p = s.add({ section: "punish", ...base });
+  const p = s.add({ section: "prevent", ...base });
   s.update(p, { kind: "method" }); // recommend 아님 → 무시
   expect(s.get(p)!.kind).toBe(null);
 });
@@ -399,20 +399,20 @@ test("update: kind 변경은 replay로 재현된다", () => {
   expect(JSON.stringify(s.get(id))).toBe(before);
 });
 
-test("reverse: level만 허용, method·punish 거부", () => {
+test("reverse: level만 허용, method·prevent 거부", () => {
   const s = makeStore();
   const lv = s.add({ section: "recommend", kind: "level", ...base, confidence: 3 });
   expect(s.reverse(lv, "2026-11-05 사고")).toBe(true);
-  expect(s.get(lv)).toMatchObject({ section: "punish", kind: null, confidence: 1 });
+  expect(s.get(lv)).toMatchObject({ section: "prevent", kind: null, confidence: 1 });
   const m = s.add({ section: "recommend", kind: "method", ...base });
   expect(() => s.reverse(m, "x")).toThrow("방법 기록(method)은 edit·remove");
-  const p = s.add({ section: "punish", ...base });
+  const p = s.add({ section: "prevent", ...base });
   expect(() => s.reverse(p, "x")).toThrow("reverse는 권장(강도) 전용");
 });
 
-test("core: punish 3+와 method 3+ 포함, level 3+ 미포함", () => {
+test("core: prevent 3+와 method 3+ 포함, level 3+ 미포함", () => {
   const s = makeStore();
-  const p = s.add({ section: "punish", ...base, confidence: 3 });
+  const p = s.add({ section: "prevent", ...base, confidence: 3 });
   const m = s.add({ section: "recommend", kind: "method", ...base, confidence: 3 });
   s.add({ section: "recommend", kind: "level", ...base, confidence: 5 });
   s.add({ section: "recommend", kind: "method", ...base, confidence: 2 });
@@ -437,6 +437,12 @@ test("parseLegacyDoc: '용서'·'권장' 제목 모두 recommend", () => {
   const doc = (h: string) => `## ${h}\n\n### [a: b]\n- 규칙: r\n- 근거: e\n- 신뢰도: 낮음(1)\n`;
   expect(parseLegacyDoc(doc("용서하는 것 (생략 가능)")).entries[0].section).toBe("recommend");
   expect(parseLegacyDoc(doc("권장 (이렇게 한다)")).entries[0].section).toBe("recommend");
+});
+
+test("parseLegacyDoc: '벌주는 것'·'재발 방지' 제목 모두 prevent", () => {
+  const doc = (h: string) => `## ${h}\n\n### [a: b]\n- 규칙: r\n- 근거: e\n- 신뢰도: 낮음(1)\n`;
+  expect(parseLegacyDoc(doc("벌주는 것 (반드시 한다)")).entries[0].section).toBe("prevent");
+  expect(parseLegacyDoc(doc("재발 방지 (반드시 한다)")).entries[0].section).toBe("prevent");
 });
 
 test("renderMemoryDoc: recommend 섹션 제목 '권장 (이렇게 한다)'", () => {

@@ -47,7 +47,7 @@ test(
     try {
       expect(await a.doc()).toBe(null);
       await a.add({
-        section: "punish", area: "[테스트: mem:doc]", rule: "규칙",
+        section: "prevent", area: "[테스트: mem:doc]", rule: "규칙",
         evidence: "2026-07-06 근거", confidence: 3,
       });
       expect(await a.doc()).toContain("### [테스트: mem:doc]");
@@ -73,7 +73,7 @@ test(
     let b2: MemoryClient | null = null;
     try {
       const id = await a.add({
-        section: "punish", area: "[from-A]", rule: "r", evidence: "2026-07-07 e",
+        section: "prevent", area: "[from-A]", rule: "r", evidence: "2026-07-07 e",
       });
       // 훅의 빠른 경로(noSpawn)는 A 소유 서버를 거부만 한다 — 설정 파일을 건드리지 않음
       await expect(connectMemory(B, { noSpawn: true })).rejects.toBeInstanceOf(ProjectMismatchError);

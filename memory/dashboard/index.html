@@ -67,11 +67,11 @@
        범례 칩은 클릭 = 섹션 필터 토글(다중), 코어 칩은 섹션 필터와 AND -->
   <section class="card comp" aria-label="섹션별 현황">
     <div id="comp-bar" class="comp-bar" aria-hidden="true">
-      <i class="sec-punish" data-sec="punish" hidden></i><i class="sec-recommend" data-sec="recommend" hidden></i><i class="sec-env" data-sec="env" hidden></i><i class="sec-task" data-sec="task" hidden></i><i class="sec-observe" data-sec="observe" hidden></i>
+      <i class="sec-prevent" data-sec="prevent" hidden></i><i class="sec-recommend" data-sec="recommend" hidden></i><i class="sec-env" data-sec="env" hidden></i><i class="sec-task" data-sec="task" hidden></i><i class="sec-observe" data-sec="observe" hidden></i>
     </div>
     <div class="comp-legend">
-      <button class="tile" data-sec="punish" aria-pressed="false">
-        <span class="mark sec-punish" aria-hidden="true"></span><span class="tile-name">punish</span><span class="tile-desc">벌주는 것</span><span class="tile-num" id="n-punish">–</span>
+      <button class="tile" data-sec="prevent" aria-pressed="false">
+        <span class="mark sec-prevent" aria-hidden="true"></span><span class="tile-name">prevent</span><span class="tile-desc">재발 방지</span><span class="tile-num" id="n-prevent">–</span>
       </button>
       <button class="tile" data-sec="recommend" aria-pressed="false" title="강도 권고(level)와 방법 기록(method)">
         <span class="mark sec-recommend" aria-hidden="true"></span><span class="tile-name">recommend</span><span class="tile-desc">권장</span><span class="tile-num" id="n-recommend">–</span>
@@ -86,7 +86,7 @@
         <span class="mark sec-observe" aria-hidden="true"></span><span class="tile-name">observe</span><span class="tile-desc">관찰</span><span class="tile-num" id="n-observe">–</span>
       </button>
       <span class="comp-sep" aria-hidden="true"></span>
-      <button class="tile" id="tile-core" aria-pressed="false" title="punish 또는 권장(방법)이면서 신뢰도 3 이상인 항목. 세션마다 항상 주입된다. 섹션 칩과 함께 고르면 둘 다 만족하는 항목만 남는다">
+      <button class="tile" id="tile-core" aria-pressed="false" title="prevent 또는 권장(방법)이면서 신뢰도 3 이상인 항목. 세션마다 항상 주입된다. 섹션 칩과 함께 고르면 둘 다 만족하는 항목만 남는다">
         <svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg><span class="tile-name">코어</span><span class="tile-desc">상시 주입</span><span class="tile-num" id="n-core">–</span>
       </button>
     </div>
@@ -216,7 +216,7 @@
         <div class="grid">
           <label>구분
             <select id="f-section">
-              <option value="punish">punish</option>
+              <option value="prevent">prevent</option>
               <option value="recommend">recommend</option>
               <option value="env">env</option>
               <option value="task">task</option>
@@ -290,7 +290,7 @@
   <script>
     // 서버(memory/server.ts)의 mem:* 이벤트를 same-origin Socket.IO로 직접 호출한다
     // — 별도 REST 레이어 없음. 응답 형식은 { ok, ...payload } (server.ts의 handle 참조).
-    const CORE_MIN = 3; // store.ts의 CORE_CONFIDENCE — (punish 또는 권장·method) & conf>=3 = 상시 주입
+    const CORE_MIN = 3; // store.ts의 CORE_CONFIDENCE — (prevent 또는 권장·method) & conf>=3 = 상시 주입
     let rowCache = []; // 마지막 렌더 목록 — 수정 버튼이 폼을 채울 때 사용
     let allRows = []; // 마지막 전체 목록 — 통계 타일과 클라이언트 필터용
     const secFilter = new Set(); // 섹션 타일 클릭으로 토글되는 구분 필터 — 빈 셋 = 전체
@@ -337,7 +337,7 @@
 
     const esc = (s) => String(s).replace(/[&<>"']/g,
       (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-    const isCore = (e) => e.confidence >= CORE_MIN && (e.section === "punish" || (e.section === "recommend" && e.kind === "method")); // store.ts isCore와 짝
+    const isCore = (e) => e.confidence >= CORE_MIN && (e.section === "prevent" || (e.section === "recommend" && e.kind === "method")); // store.ts isCore와 짝
     // "2026-07-08 19:05:37.123" → "2026-07-08 19:05" (전체는 title로)
     const shortDate = (s) => String(s).slice(0, 16);
     const meter = (c) => `<span class="meter" aria-hidden="true">${
@@ -455,7 +455,7 @@
 
     function renderStats(rows) {
       const n = (sec) => rows.filter((e) => e.section === sec).length;
-      $("n-punish").textContent = n("punish");
+      $("n-prevent").textContent = n("prevent");
       $("n-recommend").textContent = n("recommend");
       $("n-env").textContent = n("env");
       $("n-task").textContent = n("task");
@@ -482,7 +482,7 @@
       // 서버 기본 검색은 observe를 제외하므로 대시보드는 전 섹션(또는 타일 필터)을 명시한다
       render(applyFilters((await req("mem:search", {
         queries,
-        sections: secFilter.size ? [...secFilter] : ["punish", "recommend", "env", "task", "observe"],
+        sections: secFilter.size ? [...secFilter] : ["prevent", "recommend", "env", "task", "observe"],
       })).rows));
     }
 
@@ -562,7 +562,7 @@
       $("editor-dialog").showModal();
       $("editor-title").textContent = e ? `#${e.id} 수정` : "새 항목";
       $("f-id").value = e?.id ?? "";
-      $("f-section").value = e?.section ?? "punish";
+      $("f-section").value = e?.section ?? "prevent";
       $("f-kind").value = e?.kind ?? "level";
       syncKind();
       $("f-area").value = e?.area ?? "";
@@ -1061,7 +1061,7 @@
       if (!queries.length || !detail) return;
       // 주제 우선 검색(topicId)은 쓰지 않는다 — 이미 소속된 기억이 앞을 채운다. observe까지 전 섹션을 명시
       const id = detailTid;
-      const r = await fetchFound({ queries, limit: 10, sections: ["punish", "recommend", "env", "task", "observe"] });
+      const r = await fetchFound({ queries, limit: 10, sections: ["prevent", "recommend", "env", "task", "observe"] });
       if (!r || detailTid !== id) return; // 더 늦은 검색이 있었거나 그사이 다른 주제로 바뀜
       found = r.rows;
       renderFound();

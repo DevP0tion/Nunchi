@@ -34,7 +34,7 @@ async function seeded(): Promise<{ dir: string; mem: MemoryClient }> {
   await assignFreePort(dir);
   const mem = await connectMemory(dir);
   await mem.add({
-    section: "punish", area: "[배포: 게이트]", rule: "배포 게이트를 생략하지 않는다",
+    section: "prevent", area: "[배포: 게이트]", rule: "배포 게이트를 생략하지 않는다",
     evidence: "2026-06-12 생략으로 장애", confidence: 3,
   });
   await mem.add({
@@ -75,7 +75,7 @@ test(
       const longEvidence = "E".repeat(100); // 100자
       for (let i = 0; i < 60; i++) {
         await mem.add({
-          section: "punish",
+          section: "prevent",
           area: `[area-${i}]`,
           rule: longRule,
           evidence: longEvidence,
@@ -177,7 +177,7 @@ test(
 test(
   "user-prompt-submit: 보정·작업 두 블록을 각 쿼터로 출력, 한쪽 0건이면 생략",
   async () => {
-    const { dir, mem } = await seeded(); // punish 코어 + recommend 저신뢰
+    const { dir, mem } = await seeded(); // prevent 코어 + recommend 저신뢰
     try {
       await mem.add({ section: "task", area: "[리팩토링: 스토어]", rule: "접근: 테스트 먼저", evidence: "2026-07-09 완료" });
       // 작업 기록은 area(작업 유형)에 걸려야 한다 — 본문의 "테스트"만 걸리면 보정 블록만 나온다
@@ -326,14 +326,14 @@ test(
       rmSync(join(dir, ".claude"), { recursive: true });
       // 주입된 보정 항목은 지목해서 묻는다 — 작업 기록이 있어도 따로 판정
       stop = session();
-      const r5 = await stop(injectedLine("- (#6) [벌주는 것·신뢰도1] [릴리스]: r (근거: e)\n- [주제] (#12) [환경 특이사항·신뢰도2] [git]: r (근거: e)"),
+      const r5 = await stop(injectedLine("- (#6) [재발 방지·신뢰도1] [릴리스]: r (근거: e)\n- [주제] (#12) [환경 특이사항·신뢰도2] [git]: r (근거: e)"),
         toolUseLine(UPD, { id: 12, action: "confirm" }), toolUseLine(REC, { section: "task" }), commit);
-      expect(r5).toContain("(D) 이번 구간에 자동 주입된 항목: #6(벌주는 것) —");
+      expect(r5).toContain("(D) 이번 구간에 자동 주입된 항목: #6(재발 방지) —");
       expect(r5).not.toContain("#12");
       expect(r5).not.toContain("(B)");
       // 주입된 항목을 모두 갱신했으면 통과
       stop = session();
-      expect(await stop(injectedLine("- (#6) [벌주는 것·신뢰도1] [릴리스]: r (근거: e)"),
+      expect(await stop(injectedLine("- (#6) [재발 방지·신뢰도1] [릴리스]: r (근거: e)"),
         toolUseLine(UPD, { id: 6, action: "confirm" }), toolUseLine(REC, { section: "task" }), commit)).toBe("");
       // 지난 구간에 주입된 작업 기록 id의 재확인도 작업 기록으로 센다
       stop = session();
@@ -464,13 +464,13 @@ test(
       writeFileSync(join(dir, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "ponytail@x": true } }));
       writeFileSync(join(dir, ".claude", "nunchi.json"), JSON.stringify({ "policy-priority": "ponytail" }));
       const ss = JSON.parse(await runHook("session-start.ts", dir, { source: "startup" })).hookSpecificOutput.additionalContext as string;
-      expect(ss).toContain("[확정 규칙 — '벌주는 것'·'권장(방법)' 신뢰도 높음(3+). 항상 지킨다]");
+      expect(ss).toContain("[확정 규칙 — '재발 방지'·'권장(방법)' 신뢰도 높음(3+). 항상 지킨다]");
       expect(ss).toContain("(#1) [권장·방법·신뢰도3]"); // method 3+ → 코어
       expect(ss).not.toContain("오타 수정은"); // level 3+ → 코어 아님
       expect(ss).toContain("반복 확인된 사용자 선호이므로 예외로 지키고");
       expect(ss).toContain("'권장(방법)'이 틀렸으면 edit·remove");
       const sa = JSON.parse(await runHook("subagent-start.ts", dir, { agent_type: "general-purpose" })).hookSpecificOutput.additionalContext as string;
-      expect(sa).toContain("[확정 규칙 — '벌주는 것'·'권장(방법)' 신뢰도 높음(3+). 항상 지킨다]");
+      expect(sa).toContain("[확정 규칙 — '재발 방지'·'권장(방법)' 신뢰도 높음(3+). 항상 지킨다]");
       // 매 메시지 주입: level은 보정 쿼터로 불러옴, 라벨 강도
       const up = JSON.parse(await runHook("user-prompt-submit.ts", dir, { prompt: "오타 수정 리뷰" })).hookSpecificOutput.additionalContext as string;
       expect(up).toContain("[권장·강도·신뢰도3]");
@@ -530,7 +530,7 @@ test(
     const { dir, mem } = await seeded(); // 코어 #1 (배포 게이트)
     try {
       const other = await mem.add({
-        section: "punish", area: "[린트: 규칙]", rule: "린트 경고를 무시하지 않는다", evidence: "2026-06-13 무시로 장애", confidence: 3,
+        section: "prevent", area: "[린트: 규칙]", rule: "린트 경고를 무시하지 않는다", evidence: "2026-06-13 무시로 장애", confidence: 3,
       });
       const t = await mem.createTopic({ name: "배포 주제" });
       await mem.linkTopic(t, [1]);
@@ -716,7 +716,7 @@ test(
     try {
       const ids: number[] = [];
       for (let i = 0; i < 60; i++)
-        ids.push(await mem.add({ section: "punish", area: `[area-${i}]`, rule: "A".repeat(100), evidence: "E".repeat(100), confidence: 3 }));
+        ids.push(await mem.add({ section: "prevent", area: `[area-${i}]`, rule: "A".repeat(100), evidence: "E".repeat(100), confidence: 3 }));
       let t = 0;
       mkdirSync(join(dir, "src")); // 디스크에 없는 폴더는 첫 저장이 거부된다
       for (let i = 0; i < 20; i++) t = await mem.createTopic({ name: `주제-${i}`, description: "설".repeat(200), folders: ["src"] });
@@ -1107,7 +1107,7 @@ test(
     const { dir, mem } = await seeded(); // 코어 #1 (배포 게이트)
     try {
       const other = await mem.add({
-        section: "punish", area: "[린트: 규칙]", rule: "린트 경고를 무시하지 않는다", evidence: "2026-06-13 무시로 장애", confidence: 3,
+        section: "prevent", area: "[린트: 규칙]", rule: "린트 경고를 무시하지 않는다", evidence: "2026-06-13 무시로 장애", confidence: 3,
       });
       const p = await mem.createTopic({ name: "상위 주제" });
       const c = await mem.createTopic({ name: "하위 주제", parentId: p });
@@ -1157,7 +1157,7 @@ test(
     const { dir, mem } = await seeded(); // 코어 #1 (배포 게이트)
     try {
       await mem.add({
-        section: "punish", area: "[린트: 규칙]", rule: "린트 경고를 무시하지 않는다", evidence: "2026-06-13 무시로 장애", confidence: 3,
+        section: "prevent", area: "[린트: 규칙]", rule: "린트 경고를 무시하지 않는다", evidence: "2026-06-13 무시로 장애", confidence: 3,
       });
       const d = await mem.createTopic({ name: "기본 주제" });
       await mem.linkTopic(d, [1]);

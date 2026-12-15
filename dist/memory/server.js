@@ -16792,7 +16792,7 @@ var init_config = __esm(() => {
     "policy-priority": null
   };
   SECTION_LABEL = {
-    punish: "\uBC8C\uC8FC\uB294 \uAC83",
+    prevent: "\uC7AC\uBC1C \uBC29\uC9C0",
     recommend: "\uAD8C\uC7A5",
     env: "\uD658\uACBD \uD2B9\uC774\uC0AC\uD56D",
     task: "\uC791\uC5C5 \uAE30\uB85D"
@@ -17407,6 +17407,8 @@ function fixKind(section, kind) {
   return kind ?? "level";
 }
 function normalizePayload(p) {
+  if (p.section === "punish")
+    return { ...p, section: "prevent" };
   if (p.section !== "forgive")
     return p;
   return { ...p, section: "recommend", kind: p.kind ?? "level" };
@@ -17419,14 +17421,14 @@ function validKeywords(k) {
 }
 var CORE_CONFIDENCE = 3;
 function isCore(e) {
-  return e.confidence >= CORE_CONFIDENCE && (e.section === "punish" || e.section === "recommend" && e.kind === "method");
+  return e.confidence >= CORE_CONFIDENCE && (e.section === "prevent" || e.section === "recommend" && e.kind === "method");
 }
 var COLS = "id, section, area, rule, evidence, confidence, kind, updated_at";
-var SECTION_SQL = `CASE section WHEN 'forgive' THEN 'recommend' ELSE section END`;
+var SECTION_SQL = `CASE section WHEN 'forgive' THEN 'recommend' WHEN 'punish' THEN 'prevent' ELSE section END`;
 var KIND_SQL = `CASE section WHEN 'forgive' THEN 'level' END`;
 var MEMORY_COLS_DDL = `
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  section TEXT NOT NULL CHECK (section IN ('punish','recommend','env','task','observe')),
+  section TEXT NOT NULL CHECK (section IN ('prevent','recommend','env','task','observe')),
   area TEXT NOT NULL,
   rule TEXT NOT NULL,
   evidence TEXT NOT NULL,
@@ -17482,6 +17484,17 @@ function applyMemorySchemaInner(db) {
     db.run(`
       INSERT INTO memory_new (id, section, area, rule, evidence, confidence, kind, keywords, promoted_to, refs, updated_at)
       SELECT id, ${SECTION_SQL}, area, rule, evidence, confidence, ${KIND_SQL}, keywords, promoted_to, refs, updated_at
+      FROM memory
+    `);
+    db.run(`DROP TABLE memory`);
+    db.run(`ALTER TABLE memory_new RENAME TO memory`);
+  }
+  const ddlPrevent = db.query(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memory'`).get();
+  if (ddlPrevent && !ddlPrevent.sql.includes("'prevent'")) {
+    db.run(`CREATE TABLE memory_new (${MEMORY_COLS_DDL})`);
+    db.run(`
+      INSERT INTO memory_new (id, section, area, rule, evidence, confidence, kind, keywords, promoted_to, refs, updated_at)
+      SELECT id, ${SECTION_SQL}, area, rule, evidence, confidence, kind, keywords, promoted_to, refs, updated_at
       FROM memory
     `);
     db.run(`DROP TABLE memory`);
@@ -17586,7 +17599,7 @@ function rebuildDerived(db) {
           db.run(`UPDATE memory SET confidence = confidence + 1, updated_at = ? WHERE id = ?`, [ev.ts, ev.entry_id]);
           break;
         case "reverse":
-          db.run(`UPDATE memory SET section = 'punish', kind = NULL, confidence = 1, evidence = ?, updated_at = ? WHERE id = ?`, [p.evidence, ev.ts, ev.entry_id]);
+          db.run(`UPDATE memory SET section = 'prevent', kind = NULL, confidence = 1, evidence = ?, updated_at = ? WHERE id = ?`, [p.evidence, ev.ts, ev.entry_id]);
           break;
         case "remove":
           db.run(`DELETE FROM memory WHERE id = ?`, [ev.entry_id]);
@@ -17648,7 +17661,7 @@ function createMemoryStore(db) {
   const delMemberStmt = db.prepare(`DELETE FROM topic_members WHERE memory_id = ?`);
   const stampStmt = db.prepare(`SELECT max(updated_at) AS m FROM memory`);
   const coreStmt = db.prepare(`SELECT ${COLS} FROM memory
-     WHERE (section = 'punish' OR (section = 'recommend' AND kind = 'method')) AND confidence >= ?
+     WHERE (section = 'prevent' OR (section = 'recommend' AND kind = 'method')) AND confidence >= ?
      ORDER BY confidence DESC, updated_at DESC`);
   const keywordsStmt = db.prepare(`UPDATE memory SET keywords = ? WHERE id = ? AND updated_at = ?`);
   const ftsStmt = db.prepare(`SELECT c.id, c.section, c.area, c.rule, c.evidence, c.confidence, c.kind, c.updated_at,
@@ -17728,7 +17741,7 @@ function createMemoryStore(db) {
           throw new Error("reverse\uB294 \uAD8C\uC7A5(\uAC15\uB3C4) \uC804\uC6A9 \u2014 \uBC29\uBC95 \uAE30\uB85D(method)\uC740 edit\xB7remove\uB85C \uACE0\uCE5C\uB2E4");
         if (cur.section !== "recommend")
           throw new Error(`reverse\uB294 \uAD8C\uC7A5(\uAC15\uB3C4) \uC804\uC6A9 \u2014 \uB300\uC0C1 \uD56D\uBAA9\uC740 ${cur.section}`);
-        applyFields(cur, { section: "punish", confidence: 1, evidence, kind: null });
+        applyFields(cur, { section: "prevent", confidence: 1, evidence, kind: null });
         logEvent("reverse", id, { evidence });
         return true;
       })();
@@ -17952,12 +17965,12 @@ function createMemoryStore(db) {
   };
 }
 var SECTION_OF = [
-  [/\uBC8C\uC8FC\uB294/, "punish"],
+  [/\uBC8C\uC8FC\uB294|\uC7AC\uBC1C \uBC29\uC9C0/, "prevent"],
   [/\uC6A9\uC11C|\uAD8C\uC7A5/, "recommend"],
   [/\uD2B9\uC774\uC0AC\uD56D/, "env"]
 ];
 var SECTION_TITLE = {
-  punish: "\uBC8C\uC8FC\uB294 \uAC83 (\uBC18\uB4DC\uC2DC \uD55C\uB2E4)",
+  prevent: "\uC7AC\uBC1C \uBC29\uC9C0 (\uBC18\uB4DC\uC2DC \uD55C\uB2E4)",
   recommend: "\uAD8C\uC7A5 (\uC774\uB807\uAC8C \uD55C\uB2E4)",
   env: "\uD658\uACBD \uD2B9\uC774\uC0AC\uD56D",
   task: "\uC791\uC5C5 \uAE30\uB85D",
@@ -18011,7 +18024,7 @@ function renderMemoryDoc(store, projectName) {
     return null;
   const label = (c) => c >= CORE_CONFIDENCE ? `\uB192\uC74C(${c})` : c === 2 ? "\uC911\uAC04(2)" : `\uB0AE\uC74C(${c})`;
   const parts = [`# \uBCF4\uC815 \u2014 ${projectName}`];
-  for (const sec of ["punish", "recommend", "env", "task", "observe"]) {
+  for (const sec of ["prevent", "recommend", "env", "task", "observe"]) {
     const rows = all.filter((e) => e.section === sec);
     if (!rows.length)
       continue;
@@ -18276,7 +18289,7 @@ if (import.meta.main) {
           await enrich(id);
       })();
     }
-    const sec = (s) => s === "forgive" ? "recommend" : s;
+    const sec = (s) => s === "forgive" ? "recommend" : s === "punish" ? "prevent" : s;
     const kindOf = (k) => k === "level" || k === "method" ? k : undefined;
     io.on("connection", (socket) => {
       socket.on("mem:info", (ack) => handle("mem:info", () => ({ projectDir, dbPath, port, topicTags: true }))(ack));

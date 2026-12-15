@@ -163,7 +163,7 @@ test(
       expect(lk.result?.isError).toBeFalsy();
       // 5) 일반 항목 promote → isError
       const bad = await call(7, "nunchi_update", {
-        id: prId, action: "promote", section: "punish", area: "[x]", rule: "r", evidence: "e",
+        id: prId, action: "promote", section: "prevent", area: "[x]", rule: "r", evidence: "e",
       });
       expect(bad.result?.isError).toBe(true);
       // 6) v0.13.5 권장(recommend) kind — method 기록·검색, method reverse 거부
@@ -200,12 +200,14 @@ test(
       expect(intoTree.sources.map((e: { id: number }) => e.id)).toEqual([so.id]);
       // 관찰이 아닌 항목은 흡수할 수 없다
       expect((await call(24, "nunchi_update", { id: se.id, action: "promote", into: prId })).result?.isError).toBe(true);
-      // 도구 스키마: section enum에 forgive 없음·recommend 있음
+      // 도구 스키마: section enum에 옛 이름(forgive·punish) 없음·recommend·prevent 있음, 설명에도 옛 이름이 남지 않는다
       send({ jsonrpc: "2.0", id: 11, method: "tools/list" });
       await proc.stdin.flush();
       const tl = JSON.stringify(await waitFor(11));
       expect(tl).toContain('"recommend"');
+      expect(tl).toContain('"prevent"');
       expect(tl).not.toContain('"forgive"');
+      expect(tl).not.toMatch(/punish|벌주는/);
     } finally {
       proc.kill();
       await pump;

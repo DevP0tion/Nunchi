@@ -213,9 +213,9 @@ test("sessionIdLine·TOPIC_CLEARED 문구", () => {
 });
 
 const e = (id: number, area: string, rule: string): MemoryEntryLite => ({
-  id, section: "punish", area, rule, evidence: "근거", confidence: 3,
+  id, section: "prevent", area, rule, evidence: "근거", confidence: 3,
 });
-const CORE_HEAD = "[확정 규칙 — '벌주는 것'·'권장(방법)' 신뢰도 높음(3+). 항상 지킨다]";
+const CORE_HEAD = "[확정 규칙 — '재발 방지'·'권장(방법)' 신뢰도 높음(3+). 항상 지킨다]";
 
 test("formatCoreBlock: 소속은 전문, 비소속은 #id · area", () => {
   const core = [e(1, "[A: 소속]", "소속 규칙 본문"), e(2, "[B: 밖]", "비소속 규칙 본문")];

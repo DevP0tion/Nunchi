@@ -313,13 +313,13 @@ if (import.meta.main) {
     void (async () => { for (const id of missing) await enrich(id); })();
   }
 
-  /** 구 클라이언트 하위 호환: 섹션 구 이름 forgive → recommend (v0.13.5) */
-  const sec = (s: unknown) => (s === "forgive" ? "recommend" : s);
+  /** 구 클라이언트 하위 호환: 섹션 구 이름 forgive → recommend (v0.13.5), punish → prevent */
+  const sec = (s: unknown) => (s === "forgive" ? "recommend" : s === "punish" ? "prevent" : s);
   const kindOf = (k: unknown) => (k === "level" || k === "method" ? k : undefined);
 
   io.on("connection", (socket) => {
     // 핸드셰이크: 클라이언트가 접속 직후 이 서버의 소유 프로젝트를 확인한다
-    // — 여러 프로젝트가 같은 포트를 쓸 때 다른 프로젝트의 db에 조용히 붙는 사고 방지
+    // — 여러 프로젝트가 같은 포트를 쓸 때 다른 프로젝트의 db에 경고 없이 붙는 사고 방지
     socket.on("mem:info", (ack) =>
       // topicTags: 주제 태그·여러 주제 적용을 아는 서버 — client가 구버전 서버에 새 필드를 보내지 않게 한다
       handle("mem:info", () => ({ projectDir, dbPath, port, topicTags: true }))(ack)
@@ -416,7 +416,7 @@ if (import.meta.main) {
           return { updated };
         }
         if (p.reverse) {
-          // reverse는 store가 권장(level) 전용을 검증한다 (method·env·punish·task 대상은 throw)
+          // reverse는 store가 권장(level) 전용을 검증한다 (method·env·prevent·task 대상은 throw)
           if (p.evidence === undefined) throw new Error("reverse에는 evidence(새 사건 1줄)가 필요하다");
           const updated = store.reverse(id, String(p.evidence));
           // reverse는 evidence를 교체해 keywords가 비워지므로 edit 경로와 동일하게 재보강한다
