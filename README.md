@@ -57,7 +57,7 @@ Claude Code 안에서 아래 두 줄을 실행해 주세요:
 | 페이지 | 내용 |
 |---|---|
 | [동작 원리](https://github.com/DevP0tion/Nunchi/wiki/동작-원리) | 훅별 주입·점검 흐름, 작업 기록(task), 관찰(observe) |
-| [주제와 WorkSpace](https://github.com/DevP0tion/Nunchi/wiki/주제와-WorkSpace) | 세션 주제, 작업공간, 대시보드 WorkSpace 탭 |
+| [주제와 WorkSpace](https://github.com/DevP0tion/Nunchi/wiki/주제와-WorkSpace) | 세션 주제, 상위 주제·기본 주제, 참조 폴더, 대시보드 WorkSpace 탭 |
 | [설정](https://github.com/DevP0tion/Nunchi/wiki/설정) | `.claude/nunchi.json`·userConfig 키, 튜닝 |
 | [Memory server](https://github.com/DevP0tion/Nunchi/wiki/Memory-server) | 서버 구조, 검색, 키워드 보강, 외부 서버 |
 | [문서 기반 자기개선과의 차이](https://github.com/DevP0tion/Nunchi/wiki/문서-기반-자기개선과의-차이) | CLAUDE.md·메모리 문서 방식과의 비교 |
