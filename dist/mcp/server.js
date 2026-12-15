@@ -24078,10 +24078,10 @@ ${ASK_UNSUPPORTED}`);
   options.forEach((o, i) => {
     properties[`t${i + 1}`] = { type: "boolean", title: title(o), description: o.description, default: false };
   });
-  properties.off = { type: "boolean", title: "\uC774 \uC138\uC158\uC5D0\uC11C \uBB3B\uC9C0 \uC54A\uAE30", description: "\uC774 \uC138\uC158\uC5D0\uC11C\uB294 \uC8FC\uC81C\uB97C \uB2E4\uC2DC \uBB3B\uC9C0 \uC54A\uB294\uB2E4", default: false };
+  properties.off = { type: "boolean", title: "\uC774 \uC138\uC158\uC5D0\uC11C \uBB3B\uC9C0 \uC54A\uAE30", description: "\uC774 \uC138\uC158\uC5D0\uC11C\uB294 \uC8FC\uC81C\uB97C \uB2E4\uC2DC \uBB3B\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uB300\uC2DC\uBCF4\uB4DC\uC5D0\uC11C \uB2E4\uC2DC \uCF24 \uC218 \uC788\uC2B5\uB2C8\uB2E4.", default: false };
   let res;
   try {
-    res = await server.server.elicitInput({ message: "\uC774 \uC791\uC5C5\uC5D0 \uC801\uC6A9\uD560 \uC8FC\uC81C\uB97C \uACE0\uB978\uB2E4 (\uC5EC\uB7EC \uAC1C \uAC00\uB2A5, \uACE0\uB974\uC9C0 \uC54A\uC73C\uBA74 \uC801\uC6A9\uD558\uC9C0 \uC54A\uB294\uB2E4)", requestedSchema: { type: "object", properties } }, { timeout: ASK_TIMEOUT_MS });
+    res = await server.server.elicitInput({ message: "\uC774 \uC791\uC5C5\uC5D0 \uC801\uC6A9\uD560 \uC8FC\uC81C\uB97C \uACE8\uB77C \uC8FC\uC138\uC694. \uC5EC\uB7EC \uAC1C\uB97C \uACE0\uB97C \uC218 \uC788\uACE0, \uACE0\uB974\uC9C0 \uC54A\uC73C\uBA74 \uC8FC\uC81C \uC5C6\uC774 \uC9C4\uD589\uD569\uB2C8\uB2E4.", requestedSchema: { type: "object", properties } }, { timeout: ASK_TIMEOUT_MS });
   } catch (e) {
     if (e instanceof McpError && e.code === ErrorCode.RequestTimeout)
       return plain(`${list}

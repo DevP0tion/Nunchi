@@ -285,15 +285,16 @@ async function askTopics(
   const list = options.map((o, i) => `${i + 1}. ${title(o)}${o.description ? ` — ${o.description}` : ""}`).join("\n");
   if (!server.server.getClientCapabilities()?.elicitation?.form) return plain(`${list}\n${ASK_UNSUPPORTED}`);
   // 입력란은 기본형(boolean)만 — 다중 선택 입력란이 화면에 그려지는지 확인되지 않았다
+  // 안내문·항목 설명은 사용자가 직접 읽는다 — 도구 결과(에이전트용 "~한다")와 달리 대시보드처럼 높임말로 쓴다
   const properties: Record<string, { type: "boolean"; title: string; description: string; default: boolean }> = {};
   options.forEach((o, i) => {
     properties[`t${i + 1}`] = { type: "boolean", title: title(o), description: o.description, default: false };
   });
-  properties.off = { type: "boolean", title: "이 세션에서 묻지 않기", description: "이 세션에서는 주제를 다시 묻지 않는다", default: false };
+  properties.off = { type: "boolean", title: "이 세션에서 묻지 않기", description: "이 세션에서는 주제를 다시 묻지 않습니다. 대시보드에서 다시 켤 수 있습니다.", default: false };
   let res;
   try {
     res = await server.server.elicitInput(
-      { message: "이 작업에 적용할 주제를 고른다 (여러 개 가능, 고르지 않으면 적용하지 않는다)", requestedSchema: { type: "object", properties } },
+      { message: "이 작업에 적용할 주제를 골라 주세요. 여러 개를 고를 수 있고, 고르지 않으면 주제 없이 진행합니다.", requestedSchema: { type: "object", properties } },
       { timeout: ASK_TIMEOUT_MS }
     );
   } catch (e) {
