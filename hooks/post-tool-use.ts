@@ -2,7 +2,7 @@
 // nunchi PostToolUse hook (Bun) — 대시보드에서 바뀐 주제를 턴 중간에 전달한다.
 // 매 도구 호출 경로 — 소켓 없이 세션 상태 파일·delivered 파일만 읽는다.
 import { hookProjectDir, loadConfig, readStdinJson, resolveDocDir } from "./config.ts";
-import { TOPIC_CLEARED, formatTopicBlock } from "./topic.ts";
+import { formatTopicsBlock } from "./topic.ts";
 import { readDelivered, readSessionState, writeDelivered } from "../memory/session-state.ts";
 
 const projectDir = hookProjectDir();
@@ -22,7 +22,8 @@ try {
     process.exit(0);
   }
   if (state && state.rev !== readDelivered(docDir, sid, input.agent_id)) {
-    const block = state.topic ? formatTopicBlock(state.topic, true) : TOPIC_CLEARED;
+    // 구버전 서버가 쓴 파일에는 topics가 없다 — 대표 주제 하나로 대신한다
+    const block = formatTopicsBlock(state.topics ?? (state.topic ? [state.topic] : []), true);
     process.stdout.write(
       JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: block.slice(0, 8000) } })
     );

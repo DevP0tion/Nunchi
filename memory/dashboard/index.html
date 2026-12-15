@@ -5,113 +5,121 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>nunchi memory</title>
   <!-- 인라인 파비콘 — /favicon.ico 404(콘솔 에러) 방지, 별도 파일 없이 미터 모티프 -->
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230b0b0b'/%3E%3Crect x='3' y='7' width='4' height='3' rx='1' fill='%23fcfcfb'/%3E%3Crect x='8' y='7' width='4' height='3' rx='1' fill='%23e34948'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%23005fb8'/%3E%3Crect x='2.5' y='6.5' width='5' height='3' rx='1.5' fill='%23fff'/%3E%3Crect x='8.5' y='6.5' width='5' height='3' rx='1.5' fill='%23fff' fill-opacity='.55'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header>
-    <h1><span class="tag">[nunchi]</span> memory</h1>
+  <!-- 아이콘 스프라이트 — 24px 격자의 선 아이콘. 굵기·색은 style.css의 .ic가 정한다 (스크립트의 ic(name)이 참조) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-memory" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></symbol>
+    <symbol id="i-board" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="9" rx="1.5"/><rect x="13" y="4" width="7" height="5" rx="1.5"/><rect x="13" y="11" width="7" height="9" rx="1.5"/><rect x="4" y="15" width="7" height="5" rx="1.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></symbol>
+    <symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7.5 3.5H14l4 4v11.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1.5-1.5zM14 3.5V8h4M9 12.5h6M9 16h6"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 4.5V8h-3.5"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="m4 20 1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1zM14.5 6.5l3 3"/></symbol>
+    <symbol id="i-delete" viewBox="0 0 24 24"><path d="M5 7h14M10 4h4M7 7l1 12.5h8L17 7M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-like" viewBox="0 0 24 24"><path d="M7.5 10.5v9.5H5.5a1.5 1.5 0 0 1-1.5-1.5V12a1.5 1.5 0 0 1 1.5-1.5h2zm0 0 3.6-7a2.4 2.4 0 0 1 2.4 2.4V9.5h4.3a2.2 2.2 0 0 1 2.15 2.65l-1.2 6A2.2 2.2 0 0 1 16.6 20H7.5"/></symbol>
+    <symbol id="i-dislike" viewBox="0 0 24 24"><path transform="rotate(180 12 12)" d="M7.5 10.5v9.5H5.5a1.5 1.5 0 0 1-1.5-1.5V12a1.5 1.5 0 0 1 1.5-1.5h2zm0 0 3.6-7a2.4 2.4 0 0 1 2.4 2.4V9.5h4.3a2.2 2.2 0 0 1 2.15 2.65l-1.2 6A2.2 2.2 0 0 1 16.6 20H7.5"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2h8A1.5 1.5 0 0 1 20.5 9v8.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6v.01M15 6v.01M9 12v.01M15 12v.01M9 18v.01M15 18v.01" stroke-width="2.6"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V13M12 16.2v.3"/></symbol>
+  </svg>
+
+  <!-- 제목 표시줄 — 앱 이름과 연결 상태 -->
+  <header class="titlebar">
+    <span class="brand">
+      <svg class="logo" viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="4"/><rect class="a" x="2.5" y="6.5" width="5" height="3" rx="1.5"/><rect class="b" x="8.5" y="6.5" width="5" height="3" rx="1.5"/></svg>
+      nunchi
+    </span>
     <span id="conn" class="conn" data-state="connecting" role="status">
       <span class="dot" aria-hidden="true"></span><span id="info">접속 중…</span>
     </span>
   </header>
 
-  <!-- 탭 — 선택은 localStorage "nunchi.tab"에 기억. ←/→/Home/End로 전환 -->
-  <div class="tabs" role="tablist" aria-label="화면">
-    <button role="tab" id="tabbtn-memory" aria-controls="tab-memory" aria-selected="true">Memory</button>
-    <button role="tab" id="tabbtn-workspace" aria-controls="tab-workspace" aria-selected="false" tabindex="-1">WorkSpace</button>
+  <!-- 탐색 창(탭) — 선택은 localStorage "nunchi.tab"에 기억. 방향키·Home·End로 전환. 좁은 화면에선 가로 줄 -->
+  <div class="nav" role="tablist" aria-label="화면">
+    <button role="tab" id="tabbtn-memory" aria-controls="tab-memory" aria-selected="true"><svg class="ic" aria-hidden="true"><use href="#i-memory"/></svg><span>Memory</span></button>
+    <button role="tab" id="tabbtn-workspace" aria-controls="tab-workspace" aria-selected="false" tabindex="-1"><svg class="ic" aria-hidden="true"><use href="#i-board"/></svg><span>WorkSpace</span></button>
+  </div>
+
+  <main>
+  <!-- 요청 실패 알림 — 닫을 때까지 남는다 (대화상자 안의 실패는 각 대화상자의 오류 줄이 맡는다) -->
+  <div id="infobar" class="infobar" hidden>
+    <svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg>
+    <span id="infobar-text" role="alert"></span>
+    <button id="infobar-close" class="subtle icon" aria-label="알림 닫기"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
   </div>
 
   <section id="tab-memory" role="tabpanel" aria-labelledby="tabbtn-memory">
-  <!-- 통계 타일 — punish/recommend/env 타일은 클릭 = 섹션 필터 토글 -->
-  <section class="stats" aria-label="섹션별 현황">
-    <button class="tile" data-sec="punish" aria-pressed="false">
-      <span class="tile-label"><span class="mark sec-punish" aria-hidden="true"></span>punish · 벌주는 것</span>
-      <span class="tile-num" id="n-punish">–</span>
-    </button>
-    <button class="tile" data-sec="recommend" aria-pressed="false" title="강도 권고(level)·방법 기록(method)">
-      <span class="tile-label"><span class="mark sec-recommend" aria-hidden="true"></span>recommend · 권장</span>
-      <span class="tile-num" id="n-recommend">–</span>
-    </button>
-    <button class="tile" data-sec="env" aria-pressed="false">
-      <span class="tile-label"><span class="mark sec-env" aria-hidden="true"></span>env · 환경 특이사항</span>
-      <span class="tile-num" id="n-env">–</span>
-    </button>
-    <button class="tile" data-sec="task" aria-pressed="false">
-      <span class="tile-label"><span class="mark sec-task" aria-hidden="true"></span>task · 작업 기록</span>
-      <span class="tile-num" id="n-task">–</span>
-    </button>
-    <button class="tile" data-sec="observe" aria-pressed="false" title="확신 없는 어긋남 의심 — 자동 회수 제외, 반복 확인 시 승격">
-      <span class="tile-label"><span class="mark sec-observe" aria-hidden="true"></span>observe · 관찰</span>
-      <span class="tile-num" id="n-observe">–</span>
-    </button>
-    <button class="tile" id="tile-core" aria-pressed="false" title="punish 또는 권장(방법)이면서 신뢰도 3 이상 — 세션마다 상시 주입되는 항목. 섹션 타일과 함께 고르면 둘 다 만족하는 항목만">
-      <span class="tile-label"><span class="mark mark-core" aria-hidden="true"></span>코어 · 상시 주입</span>
-      <span class="tile-num" id="n-core">–</span>
-    </button>
-  </section>
-
-  <section id="toolbar" aria-label="검색·동작">
-    <input id="q" type="search" aria-label="검색" placeholder="검색 — 쉼표로 여러 쿼리 (예: 배포, deploy)">
-    <button id="btn-search">검색</button>
-    <button id="btn-refresh">전체 목록</button>
-    <button id="btn-doc" aria-expanded="false" aria-controls="doc">문서 뷰</button>
-    <button id="btn-add" class="primary">+ 추가</button>
-  </section>
-
-  <!-- 필터 — 신뢰도 범위 · 기간(갱신일). 구분 필터는 섹션 타일 클릭(다중 토글)이 담당.
-       목록·검색 결과에 공통 적용 -->
-  <section id="filters" aria-label="필터">
-    <label>신뢰도 <input id="flt-cmin" type="number" min="1" placeholder="—" aria-label="신뢰도 이상"></label>
-    <span aria-hidden="true">~</span>
-    <label><input id="flt-cmax" type="number" min="1" placeholder="—" aria-label="신뢰도 이하"></label>
-    <span class="flt-sep" aria-hidden="true"></span>
-    <label>기간 <input id="flt-from" type="date" aria-label="기간 시작"></label>
-    <span aria-hidden="true">~</span>
-    <label><input id="flt-to" type="date" aria-label="기간 끝"></label>
-  </section>
-
-  <form id="editor" class="panel" hidden>
-    <h2 id="editor-title">새 항목</h2>
-    <input type="hidden" id="f-id">
-    <div class="grid">
-      <label>구분
-        <select id="f-section">
-          <option value="punish">punish</option>
-          <option value="recommend">recommend</option>
-          <option value="env">env</option>
-          <option value="task">task</option>
-          <option value="observe">observe</option>
-        </select>
-      </label>
-      <label>영역 (area)
-        <input id="f-area" placeholder="[배포: CI]" required>
-      </label>
-      <label>신뢰도
-        <input id="f-confidence" type="number" min="1" max="9" value="1">
-      </label>
-      <label id="f-kind-label" hidden>종류 (kind)
-        <select id="f-kind">
-          <option value="level">강도 권고</option>
-          <option value="method">방법 기록</option>
-        </select>
-      </label>
-      <label class="full">규칙 (rule)
-        <input id="f-rule" required>
-      </label>
-      <label class="full">근거 (evidence)
-        <input id="f-evidence" required>
-      </label>
+  <div class="page-head">
+    <h1 class="page-title">Memory</h1>
+    <div class="cmd">
+      <button id="btn-doc" aria-expanded="false" aria-controls="doc"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg>문서로 보기</button>
+      <button id="btn-add" class="primary"><svg class="ic" aria-hidden="true"><use href="#i-add"/></svg>새 항목</button>
     </div>
-    <div class="editor-actions">
-      <button type="submit" class="primary">저장</button>
-      <button type="button" id="f-cancel">취소</button>
+  </div>
+
+  <!-- 구성 막대 + 범례 — 막대는 섹션별 건수 비율(장식, 수치는 범례가 전한다).
+       범례 칩은 클릭 = 섹션 필터 토글(다중), 코어 칩은 섹션 필터와 AND -->
+  <section class="card comp" aria-label="섹션별 현황">
+    <div id="comp-bar" class="comp-bar" aria-hidden="true">
+      <i class="sec-punish" data-sec="punish" hidden></i><i class="sec-recommend" data-sec="recommend" hidden></i><i class="sec-env" data-sec="env" hidden></i><i class="sec-task" data-sec="task" hidden></i><i class="sec-observe" data-sec="observe" hidden></i>
     </div>
-  </form>
+    <div class="comp-legend">
+      <button class="tile" data-sec="punish" aria-pressed="false">
+        <span class="mark sec-punish" aria-hidden="true"></span><span class="tile-name">punish</span><span class="tile-desc">벌주는 것</span><span class="tile-num" id="n-punish">–</span>
+      </button>
+      <button class="tile" data-sec="recommend" aria-pressed="false" title="강도 권고(level)와 방법 기록(method)">
+        <span class="mark sec-recommend" aria-hidden="true"></span><span class="tile-name">recommend</span><span class="tile-desc">권장</span><span class="tile-num" id="n-recommend">–</span>
+      </button>
+      <button class="tile" data-sec="env" aria-pressed="false">
+        <span class="mark sec-env" aria-hidden="true"></span><span class="tile-name">env</span><span class="tile-desc">환경 특이사항</span><span class="tile-num" id="n-env">–</span>
+      </button>
+      <button class="tile" data-sec="task" aria-pressed="false">
+        <span class="mark sec-task" aria-hidden="true"></span><span class="tile-name">task</span><span class="tile-desc">작업 기록</span><span class="tile-num" id="n-task">–</span>
+      </button>
+      <button class="tile" data-sec="observe" aria-pressed="false" title="검증되지 않은 어긋남 의심. 자동 불러오기에서 빠지고, 반복 확인되면 승격한다">
+        <span class="mark sec-observe" aria-hidden="true"></span><span class="tile-name">observe</span><span class="tile-desc">관찰</span><span class="tile-num" id="n-observe">–</span>
+      </button>
+      <span class="comp-sep" aria-hidden="true"></span>
+      <button class="tile" id="tile-core" aria-pressed="false" title="punish 또는 권장(방법)이면서 신뢰도 3 이상인 항목. 세션마다 항상 주입된다. 섹션 칩과 함께 고르면 둘 다 만족하는 항목만 남는다">
+        <svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg><span class="tile-name">코어</span><span class="tile-desc">상시 주입</span><span class="tile-num" id="n-core">–</span>
+      </button>
+    </div>
+  </section>
 
-  <pre id="doc" class="panel" hidden></pre>
+  <!-- 검색 · 필터(신뢰도 범위, 갱신일 기간). 구분 필터는 위 범례 칩이 맡는다. 목록·검색 결과에 공통 적용 -->
+  <section id="toolbar" aria-label="검색·필터">
+    <div class="searchbox">
+      <input id="q" type="search" aria-label="검색" placeholder="검색어, 쉼표로 여러 개 (예: 배포, deploy)">
+      <button id="btn-search" class="subtle icon" aria-label="검색"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg></button>
+    </div>
+    <div id="filters" role="group" aria-label="필터">
+      <span class="flt-pair">
+        <label>신뢰도 <input id="flt-cmin" type="number" min="1" placeholder="최소" aria-label="신뢰도 이상"></label>
+        <span aria-hidden="true">–</span>
+        <input id="flt-cmax" type="number" min="1" placeholder="최대" aria-label="신뢰도 이하">
+      </span>
+      <span class="flt-pair">
+        <label>갱신일 <input id="flt-from" type="date" aria-label="기간 시작"></label>
+        <span aria-hidden="true">–</span>
+        <input id="flt-to" type="date" aria-label="기간 끝">
+      </span>
+      <!-- 주제 태그 — 고른 주제에 태그된 기억만 (WorkSpace 보드의 주제 목록, 계층 순서) -->
+      <span class="flt-pair">
+        <label>주제 <select id="flt-topic" aria-label="주제 태그"><option value="">전체</option></select></label>
+      </span>
+    </div>
+    <button id="btn-refresh" class="subtle" title="검색어와 필터를 지우고 전체 목록을 봅니다"><svg class="ic" aria-hidden="true"><use href="#i-reset"/></svg>초기화</button>
+  </section>
 
-  <div class="tablewrap panel">
+  <pre id="doc" class="card" hidden></pre>
+
+  <div class="tablewrap card">
     <table id="mem-table">
       <thead>
         <tr>
@@ -128,44 +136,58 @@
   <!-- WorkSpace — 주제 카드 격자 + 미리보기 패널. 칩 드래그(또는 Enter/Space → 선택 목록)로 세션의 주제 변경 -->
   <section id="tab-workspace" role="tabpanel" aria-labelledby="tabbtn-workspace" hidden>
     <div id="ws-main">
-      <div class="ws-bar">
-        <p class="ws-hint">에이전트 칩을 다른 카드로 끌어 놓거나, 칩에서 Enter로 주제를 옮깁니다.</p>
-        <button id="btn-topic-new" class="primary">+ 새 주제</button>
+      <div class="page-head">
+        <h1 class="page-title">WorkSpace</h1>
+        <div class="cmd">
+          <button id="btn-topic-new" class="primary"><svg class="ic" aria-hidden="true"><use href="#i-add"/></svg>새 주제</button>
+        </div>
       </div>
+      <p class="ws-hint">에이전트 칩을 다른 카드로 끌어 놓으면 주제를 옮깁니다. 칩에서 Enter를 누르면 옮기기·추가로 적용·빼기·권장 질문 설정을 고릅니다.</p>
       <div class="ws-wrap">
         <div id="board" class="board"></div>
-        <aside id="preview" class="panel" aria-live="polite" aria-label="주제 미리보기" hidden></aside>
+        <aside id="preview" class="card" aria-live="polite" aria-label="주제 미리보기" hidden></aside>
       </div>
     </div>
     <!-- 주제 상세 — 정적 틀에 목록 칸만 다시 그린다 (ws:changed 갱신이 입력 중인 폴더·검색어를 지우지 않도록) -->
-    <section id="detail" class="panel" aria-labelledby="dt-name" hidden>
+    <section id="detail" aria-labelledby="dt-name" hidden>
       <div class="dt-head">
-        <button id="dt-back" class="link">← 보드</button>
+        <button id="dt-back" class="crumb" title="보드로 돌아가기">WorkSpace</button>
+        <svg class="ic crumb-sep" aria-hidden="true"><use href="#i-chevron"/></svg>
         <!-- 이름·설명은 칸에서 바로 고친다 (Enter·포커스 이탈로 저장, Esc로 되돌림) -->
-        <h2 class="dt-title"><input id="dt-name" class="inline-edit" aria-label="주제 이름" autocomplete="off" spellcheck="false"></h2>
-        <span class="dt-actions"><button id="dt-delete">삭제</button></span>
+        <h1 class="dt-title"><input id="dt-name" class="inline-edit" aria-label="주제 이름" autocomplete="off" spellcheck="false"></h1>
+        <span id="dt-tag" class="tag" hidden>기본</span>
+        <span class="dt-actions"><button id="dt-delete"><svg class="ic" aria-hidden="true"><use href="#i-delete"/></svg>주제 삭제</button></span>
       </div>
-      <input id="dt-desc" class="inline-edit pv-desc" aria-label="주제 설명" placeholder="설명 없음 — 눌러서 추가" autocomplete="off">
+      <input id="dt-desc" class="inline-edit pv-desc" aria-label="주제 설명" placeholder="설명이 없습니다. 눌러서 추가하세요" autocomplete="off">
       <p id="dt-error" class="form-error" role="alert" hidden></p>
+      <!-- 폴더 어긋남으로 거부된 저장을 같은 요청으로 다시 보낸다 (두 번째 시도는 서버가 통과시킨다) -->
+      <button id="dt-retry" hidden>그대로 저장</button>
       <div class="dt-grid">
-        <div>
-          <h3 class="lbl">작업공간 폴더</h3>
+        <div class="card">
+          <!-- 상위 주제·기본 주제는 바꾸는 즉시 저장한다 -->
+          <h2 class="lbl" id="dt-parent-lbl">상위 주제</h2>
+          <select id="dt-parent" aria-labelledby="dt-parent-lbl"></select>
+          <h2 class="lbl">하위 주제</h2>
+          <ul id="dt-children" class="dt-list"></ul>
+          <label class="check"><input type="checkbox" id="dt-default" aria-describedby="dt-default-note">기본 주제 — 모든 세션에 항상 반영</label>
+          <p id="dt-default-note" class="muted" hidden></p>
+          <h2 class="lbl">참조 폴더</h2>
           <ul id="dt-folders" class="dt-list"></ul>
           <form id="dt-folder-form" class="dt-inline">
             <input id="dt-folder" aria-label="추가할 폴더 경로" placeholder="memory/dashboard/" autocomplete="off" spellcheck="false">
-            <button type="submit">+ 폴더 추가</button>
+            <button type="submit">폴더 추가</button>
           </form>
-          <h3 class="lbl">작업 중인 에이전트</h3>
+          <h2 class="lbl">작업 중인 에이전트</h2>
           <ul id="dt-sessions" class="dt-list"></ul>
         </div>
-        <div>
+        <div class="card">
           <div class="dt-memhead">
-            <h3 class="lbl" id="dt-count">소속 기억</h3>
-            <button id="dt-add" class="link" aria-expanded="false" aria-controls="dt-search">+ 기억 추가</button>
+            <h2 class="lbl" id="dt-count">소속 기억</h2>
+            <button id="dt-add" class="link" aria-expanded="false" aria-controls="dt-search"><svg class="ic" aria-hidden="true"><use href="#i-add"/></svg>기억 추가</button>
           </div>
           <div id="dt-search" class="dt-search" hidden>
             <form id="dt-search-form" class="dt-inline" role="search">
-              <input id="dt-q" type="search" aria-label="소속시킬 기억 검색" placeholder="검색 — 쉼표로 여러 쿼리" autocomplete="off">
+              <input id="dt-q" type="search" aria-label="소속시킬 기억 검색" placeholder="검색어, 쉼표로 여러 개" autocomplete="off">
               <button type="submit">검색</button>
             </form>
             <ul id="dt-results" class="dt-list" aria-live="polite"></ul>
@@ -183,19 +205,83 @@
       </div>
     </section>
   </section>
+  </main>
+
+  <!-- 항목 편집 (모달) — 저장 실패는 f-error에 표시 -->
+  <dialog id="editor-dialog" aria-labelledby="editor-title">
+    <form id="editor">
+      <div class="dlg-body">
+        <h2 id="editor-title">새 항목</h2>
+        <input type="hidden" id="f-id">
+        <div class="grid">
+          <label>구분
+            <select id="f-section">
+              <option value="punish">punish</option>
+              <option value="recommend">recommend</option>
+              <option value="env">env</option>
+              <option value="task">task</option>
+              <option value="observe">observe</option>
+            </select>
+          </label>
+          <label>영역 (area)
+            <input id="f-area" placeholder="[배포: CI]" required>
+          </label>
+          <label>신뢰도
+            <input id="f-confidence" type="number" min="1" max="9" value="1">
+          </label>
+          <label id="f-kind-label" hidden>종류 (kind)
+            <select id="f-kind">
+              <option value="level">강도 권고</option>
+              <option value="method">방법 기록</option>
+            </select>
+          </label>
+          <label class="full">규칙 (rule)
+            <input id="f-rule" required>
+          </label>
+          <label class="full">근거 (evidence)
+            <input id="f-evidence" required>
+          </label>
+        </div>
+        <p id="f-error" class="form-error" role="alert" hidden></p>
+      </div>
+      <div class="editor-actions">
+        <button type="submit" class="primary">저장</button>
+        <button type="button" id="f-cancel">취소</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="topic-dialog" aria-labelledby="td-title">
     <form id="topic-form">
-      <h2 id="td-title">새 주제</h2>
-      <label>이름 <input id="td-name" required autocomplete="off"></label>
-      <label>설명 <input id="td-desc" autocomplete="off"></label>
-      <label><span>작업공간 폴더 · 한 줄에 하나</span>
-        <textarea id="td-folders" rows="4" spellcheck="false" placeholder="memory/dashboard/"></textarea>
-      </label>
-      <p id="td-error" class="form-error" role="alert" hidden></p>
+      <div class="dlg-body">
+        <h2 id="td-title">새 주제</h2>
+        <label>이름 <input id="td-name" required autocomplete="off"></label>
+        <label>설명 <input id="td-desc" autocomplete="off"></label>
+        <label>상위 주제 <select id="td-parent"></select></label>
+        <label><span>참조 폴더 (한 줄에 하나)</span>
+          <textarea id="td-folders" rows="4" spellcheck="false" placeholder="memory/dashboard/"></textarea>
+        </label>
+        <label class="check"><input type="checkbox" id="td-default" aria-describedby="td-default-note">기본 주제 — 모든 세션에 항상 반영</label>
+        <p id="td-default-note" class="muted" hidden></p>
+        <p id="td-error" class="form-error" role="alert" hidden></p>
+      </div>
       <div class="editor-actions">
         <button type="submit" class="primary">저장</button>
         <button type="button" id="td-cancel">취소</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 확인 대화상자 — 스크립트의 ask()가 제목·본문·확인 버튼 글자를 채운다 -->
+  <dialog id="ask-dialog" aria-labelledby="ask-title" aria-describedby="ask-body">
+    <form method="dialog">
+      <div class="dlg-body">
+        <h2 id="ask-title"></h2>
+        <p id="ask-body"></p>
+      </div>
+      <div class="editor-actions">
+        <button value="ok" class="primary" id="ask-ok">삭제</button>
+        <button value="">취소</button>
       </div>
     </form>
   </dialog>
@@ -209,7 +295,9 @@
     let allRows = []; // 마지막 전체 목록 — 통계 타일과 클라이언트 필터용
     const secFilter = new Set(); // 섹션 타일 클릭으로 토글되는 구분 필터 — 빈 셋 = 전체
     let coreOnly = false; // 코어 타일 — 섹션 필터와 AND
+    let tagged = null; // 주제 필터 — 고른 주제에 태그된 기억 id 셋. null = 전체
     const $ = (id) => document.getElementById(id);
+    const ic = (name) => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`; // 위 스프라이트의 아이콘
     const socket = io({ auth: { token: localStorage.getItem("nunchi-token") ?? "" } });
 
     // 토큰 불일치 → 입력받아 저장 후 재접속 (자동 재시도마다 다시 묻지 않도록 1회만)
@@ -221,8 +309,23 @@
       if (t) { localStorage.setItem("nunchi-token", t); location.reload(); }
     });
 
-    window.addEventListener("unhandledrejection", (e) =>
-      alert(e.reason?.message ?? e.reason));
+    // 처리되지 않은 요청 실패 → 화면 위 알림 줄 (닫을 때까지 남는다)
+    window.addEventListener("unhandledrejection", (e) => {
+      $("infobar-text").textContent = `요청 실패: ${String(e.reason?.message ?? e.reason).replace(/^Error: /, "")}`;
+      $("infobar").hidden = false;
+    });
+    $("infobar-close").onclick = () => ($("infobar").hidden = true);
+
+    /** 확인 대화상자 — 확인 버튼을 누르면 true, 취소·Esc는 false */
+    function ask(title, body, okLabel = "삭제") {
+      const d = $("ask-dialog");
+      $("ask-title").textContent = title;
+      $("ask-body").textContent = body;
+      $("ask-ok").textContent = okLabel;
+      d.returnValue = "";
+      d.showModal();
+      return new Promise((done) => d.addEventListener("close", () => done(d.returnValue === "ok"), { once: true }));
+    }
 
     async function req(ev, payload) {
       const r = payload === undefined
@@ -243,13 +346,13 @@
     // 신뢰도·기간 필터의 원본은 DOM(#filters 입력들), 구분은 secFilter 셋
     const filtersActive = () => secFilter.size > 0 || coreOnly ||
       $("flt-cmin").value !== "" || $("flt-cmax").value !== "" ||
-      $("flt-from").value !== "" || $("flt-to").value !== "";
+      $("flt-from").value !== "" || $("flt-to").value !== "" || $("flt-topic").value !== "";
     function applyFilters(rows) {
       const min = Number($("flt-cmin").value) || 0;
       const max = Number($("flt-cmax").value) || Infinity; // 빈 입력 = 상한 없음
       const [from, to] = [$("flt-from").value, $("flt-to").value];
       return rows.filter((e) =>
-        (!secFilter.size || secFilter.has(e.section)) && (!coreOnly || isCore(e)) &&
+        (!secFilter.size || secFilter.has(e.section)) && (!coreOnly || isCore(e)) && (!tagged || tagged.has(e.id)) &&
         e.confidence >= min && e.confidence <= max &&
         (!from || e.updated_at.slice(0, 10) >= from) &&
         (!to || e.updated_at.slice(0, 10) <= to));
@@ -259,36 +362,66 @@
       document.querySelectorAll(".tile[data-sec]").forEach((t) =>
         t.setAttribute("aria-pressed", String(secFilter.has(t.dataset.sec))));
       $("tile-core").setAttribute("aria-pressed", String(coreOnly));
+      // 구성 막대 — 고른 섹션만 또렷하게
+      for (const s of $("comp-bar").children) s.classList.toggle("off", secFilter.size > 0 && !secFilter.has(s.dataset.sec));
     }
 
     // 행을 누르면(Enter·Space 포함) 아래에 주제 첨부 줄이 열린다 — 소속 주제 칩(✕로 빼기)과 첨부할 주제 선택
-    let memOpen = null; // { id, tids } — 첨부 줄이 열린 기억과 그 기억이 속한 주제 id
+    let memOpen = null; // { id, tids, tree } — 첨부 줄이 열린 기억, 그 기억이 속한 주제 id, 관계 트리(mem:tree)
+    // 관계 줄 — 계보(부모·출처 관찰·승격 대상)와 참조·역참조. 칩을 누르면 그 항목이 열린다
+    const REL = [
+      ["부모", (t) => (t.parent ? [t.parent] : [])],
+      ["출처 관찰", (t) => t.sources],
+      ["승격됨 →", (t) => (t.promotedTo ? [t.promotedTo] : [])],
+      ["참조", (t) => t.refs],
+      ["참조됨", (t) => t.backrefs ?? []], // 구버전 서버의 트리에는 backrefs가 없다
+    ];
+    function memRelRow(tree) {
+      const groups = tree ? REL.map(([label, get], k) => [label, get(tree), k]).filter(([, es]) => es.length) : [];
+      if (!groups.length) return "";
+      return `<div class="mt mr">${groups.map(([label, es, k]) => `<span class="mr-g"><span class="mt-lbl mr-lbl">${label}</span>${es.map((e) =>
+        `<button class="chip rel-chip" data-act="rel-open" data-id="${e.id}" data-key="rel:${k}:${e.id}" aria-label="#${e.id} 항목 열기" title="${esc(e.area)}">#${e.id} <span class="mark sec-${esc(e.section)}" aria-hidden="true"></span><span class="rel-area">${esc(e.area)}</span></button>`).join("")}</span>`).join("")}</div>`;
+    }
     function memTopicsRow(id) {
       const name = new Map(board.topics.map((t) => [t.id, t.name]));
       const own = memOpen.tids.filter((t) => name.has(t));
       const rest = board.topics.filter((t) => !own.includes(t.id));
       return `<tr class="mem-topics"><td colspan="8"><div class="mt">
         <span class="mt-lbl">주제</span>
-        ${own.length ? own.map((t) => `<span class="chip mt-chip">${esc(name.get(t))}<button class="x" data-act="mt-out" data-id="${id}" data-tid="${t}" data-key="mt:x:${t}" aria-label="${esc(name.get(t))} 주제에서 빼기">✕</button></span>`).join("")
+        ${own.length ? own.map((t) => `<span class="chip mt-chip">${esc(name.get(t))}<button class="x" data-act="mt-out" data-id="${id}" data-tid="${t}" data-key="mt:x:${t}" aria-label="${esc(name.get(t))} 주제에서 빼기" title="주제에서 빼기">${ic("close")}</button></span>`).join("")
           : '<span class="muted">소속 주제 없음</span>'}
         ${rest.length ? `<form class="mt-add" data-id="${id}">
             <select data-key="mt:sel" aria-label="#${id}를 첨부할 주제">${rest.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>
             <button type="submit" class="primary" data-key="mt:go">첨부</button></form>`
-          : board.topics.length ? "" : '<span class="muted">주제가 없습니다 — WorkSpace 탭에서 만드세요.</span>'}
-      </div></td></tr>`;
+          : board.topics.length ? "" : '<span class="muted">아직 주제가 없습니다. WorkSpace 탭에서 만드세요.</span>'}
+      </div>${memRelRow(memOpen.tree)}</td></tr>`;
+    }
+    async function loadMem(id) {
+      const [t, r] = await Promise.all([req("ws:memory:topics", { id }), req("mem:tree", { id })]);
+      return { id, tids: t.topicIds, tree: r.tree };
     }
     async function toggleMem(id) {
-      memOpen = memOpen?.id === id ? null : { id, tids: (await req("ws:memory:topics", { id })).topicIds };
+      memOpen = memOpen?.id === id ? null : await loadMem(id);
       render(rowCache);
       document.querySelector(`#rows tr[data-id="${id}"]`)?.focus();
     }
     async function loadMemTopics() {
       const id = memOpen?.id;
       if (id == null) return;
-      const { topicIds } = await req("ws:memory:topics", { id });
+      const m = await loadMem(id);
       if (memOpen?.id !== id) return; // 그사이 닫히거나 다른 기억이 열림
-      memOpen.tids = topicIds;
+      memOpen = m;
       render(rowCache);
+    }
+    /** 관계 칩 — 그 항목을 연다(토글 아님). 검색어·필터에 가려져 있으면 먼저 푼다 */
+    async function openMem(id) {
+      if (!rowCache.some((r) => r.id === id)) await resetFilters();
+      if (!rowCache.some((r) => r.id === id)) return; // 그사이 삭제됨
+      memOpen = await loadMem(id);
+      render(rowCache);
+      const tr = document.querySelector(`#rows tr[data-id="${id}"]`);
+      tr?.scrollIntoView({ block: "nearest" });
+      tr?.focus();
     }
 
     function render(rows) {
@@ -297,7 +430,7 @@
       const key = $("rows").contains(document.activeElement) ? document.activeElement.dataset.key : null;
       $("rows").innerHTML = rows.length ? rows.map((e) => `
         <tr data-id="${e.id}" data-key="m:${e.id}" tabindex="0" class="${memOpen?.id === e.id ? "open" : ""}"
-          aria-expanded="${memOpen?.id === e.id}" title="눌러서 주제 첨부">
+          aria-expanded="${memOpen?.id === e.id}" title="눌러서 주제 첨부·관계 보기">
           <td class="num">${e.id}</td>
           <td><span class="chip"><span class="mark sec-${esc(e.section)}" aria-hidden="true"></span>${esc(e.section)}</span></td>
           <td>${esc(e.area)}${isCore(e) ? '<span class="core">코어</span>' : ""}</td>
@@ -306,16 +439,16 @@
           <td class="conf">${meter(e.confidence)}<span class="num">${e.confidence}</span></td>
           <td class="updated" title="${esc(e.updated_at)}">${esc(shortDate(e.updated_at))}</td>
           <td class="actions">
-            <button data-act="edit" data-id="${e.id}">수정</button>
-            <button data-act="confirm" data-id="${e.id}" class="react" title="맞았음 — 신뢰도 +1 (confirm)" aria-label="좋아요 — 신뢰도 +1">👍</button>
-            <button data-act="down" data-id="${e.id}" class="react" title="틀렸음 — 신뢰도 −1" aria-label="싫어요 — 신뢰도 −1">👎</button>
-            <button data-act="remove" data-id="${e.id}">삭제</button>
+            <button data-act="confirm" data-id="${e.id}" class="react" title="맞았음: 신뢰도 +1 (confirm)" aria-label="#${e.id} 맞았음, 신뢰도 올리기">${ic("like")}</button>
+            <button data-act="down" data-id="${e.id}" class="react" title="틀렸음: 신뢰도 −1" aria-label="#${e.id} 틀렸음, 신뢰도 내리기">${ic("dislike")}</button>
+            <button data-act="edit" data-id="${e.id}" title="수정" aria-label="#${e.id} 수정">${ic("edit")}</button>
+            <button data-act="remove" data-id="${e.id}" title="삭제" aria-label="#${e.id} 삭제">${ic("delete")}</button>
           </td>
         </tr>${memOpen?.id === e.id ? memTopicsRow(e.id) : ""}`).join("")
         : `<tr class="empty"><td colspan="8">${
           $("q").value.trim() || filtersActive()
             ? "일치하는 항목이 없습니다."
-            : "항목이 없습니다 — ‘+ 추가’로 첫 항목을 기록하세요."}</td></tr>`;
+            : "아직 기록된 항목이 없습니다. ‘새 항목’으로 첫 항목을 추가하세요."}</td></tr>`;
       if (key) (document.querySelector(`#rows [data-key="${CSS.escape(key)}"]`)
         ?? document.querySelector(`#rows tr[data-id="${memOpen?.id}"]`))?.focus();
     }
@@ -328,6 +461,11 @@
       $("n-task").textContent = n("task");
       $("n-observe").textContent = n("observe");
       $("n-core").textContent = rows.filter(isCore).length;
+      // 구성 막대 — 칸 너비 = 섹션 건수 비율. 0건인 섹션은 칸을 숨긴다 (전부 0건이면 빈 막대만 남는다)
+      for (const s of $("comp-bar").children) {
+        s.hidden = !n(s.dataset.sec);
+        s.style.flexGrow = n(s.dataset.sec);
+      }
     }
 
     // 전체 목록 1회 조회로 통계와 화면을 함께 갱신 — 필터는 클라이언트에서 거른다
@@ -361,7 +499,22 @@
       await search();
     });
 
-    $("filters").addEventListener("change", search);
+    // 주제 필터의 기억 id는 ws:topic의 members에서 가져온다. 늦게 도착한 이전 응답은 버린다(false)
+    const fetchTagged = latestOnly("ws:topic");
+    async function loadTagged() {
+      const v = $("flt-topic").value;
+      if (v === "") { tagged = null; return true; }
+      const r = await fetchTagged({ id: Number(v) });
+      if (!r || $("flt-topic").value !== v) return false; // 그사이 초기화·다른 주제 선택
+      if (!r.topic) { $("flt-topic").value = ""; tagged = null; return true; } // 그사이 삭제됨 → 전체
+      tagged = new Set(r.members.map((m) => m.id));
+      return true;
+    }
+    // 주제를 바꿨으면 id를 먼저 받아 온 뒤 거른다 — search가 먼저 돌면 이전 주제로 걸러진다
+    $("filters").addEventListener("change", async (ev) => {
+      if (ev.target.id === "flt-topic" && !(await loadTagged())) return;
+      await search();
+    });
 
     $("rows").addEventListener("click", async (ev) => {
       const b = ev.target.closest("button");
@@ -372,9 +525,11 @@
       }
       const id = Number(b.dataset.id);
       // 첨부·빼기는 요청만 — 화면은 ws:changed가 다시 그린다
-      if (b.dataset.act === "mt-out") await req("ws:topic:unlink", { topicId: Number(b.dataset.tid), memoryIds: [id] });
+      if (b.dataset.act === "rel-open") await openMem(id);
+      else if (b.dataset.act === "mt-out") await req("ws:topic:unlink", { topicId: Number(b.dataset.tid), memoryIds: [id] });
       else if (b.dataset.act === "remove") {
-        if (confirm(`#${id} 삭제할까요?`)) { await req("mem:remove", { id }); await refresh(); }
+        const cur = rowCache.find((r) => r.id === id);
+        if (await ask(`#${id} 항목을 삭제할까요?`, cur ? `${cur.area} ${cur.rule}` : "")) { await req("mem:remove", { id }); await refresh(); }
       } else if (b.dataset.act === "confirm") {
         await req("mem:update", { id, confirm: true });
         await refresh();
@@ -403,7 +558,8 @@
     });
 
     function openEditor(e) {
-      $("editor").hidden = false;
+      $("f-error").hidden = true;
+      $("editor-dialog").showModal();
       $("editor-title").textContent = e ? `#${e.id} 수정` : "새 항목";
       $("f-id").value = e?.id ?? "";
       $("f-section").value = e?.section ?? "punish";
@@ -428,19 +584,26 @@
         ...($("f-section").value === "recommend" && { kind: $("f-kind").value }),
       };
       const id = $("f-id").value;
-      if (id) await req("mem:update", { id: Number(id), ...fields });
-      else await req("mem:add", fields);
-      $("editor").hidden = true;
+      // 모달 뒤의 알림 줄은 가려지므로 저장 실패는 대화상자 안에 표시한다 (입력은 남겨 고치게 한다)
+      try {
+        if (id) await req("mem:update", { id: Number(id), ...fields });
+        else await req("mem:add", fields);
+      } catch (e) {
+        $("f-error").textContent = `저장 실패: ${String(e.message ?? e).replace(/^Error: /, "")}`;
+        $("f-error").hidden = false;
+        return;
+      }
+      $("editor-dialog").close();
       await refresh();
     });
 
     // 종류(kind) 선택란은 권장(recommend)일 때만
     const syncKind = () => ($("f-kind-label").hidden = $("f-section").value !== "recommend");
     $("f-section").addEventListener("change", syncKind);
-    $("f-cancel").onclick = () => ($("editor").hidden = true);
+    $("f-cancel").onclick = () => $("editor-dialog").close();
     $("btn-add").onclick = () => openEditor(null);
     $("btn-search").onclick = search;
-    $("btn-refresh").onclick = () => {
+    async function resetFilters() {
       $("q").value = "";
       secFilter.clear();
       coreOnly = false;
@@ -448,9 +611,12 @@
       $("flt-cmax").value = "";
       $("flt-from").value = "";
       $("flt-to").value = "";
+      $("flt-topic").value = "";
+      tagged = null;
       syncTiles();
-      refresh();
-    };
+      await refresh();
+    }
+    $("btn-refresh").onclick = resetFilters;
     $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
     $("btn-doc").onclick = async () => {
       const el = $("doc");
@@ -488,7 +654,8 @@
     document.querySelector('[role="tablist"]').addEventListener("keydown", (e) => {
       if (e.altKey || e.ctrlKey || e.metaKey) return; // Alt+←/→ 브라우저 뒤로·앞으로를 막지 않는다
       const i = tabs.indexOf(document.activeElement);
-      const next = { ArrowRight: i + 1, ArrowLeft: i - 1 + tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
+      // 탐색 창은 넓은 화면에서 세로, 좁은 화면에서 가로로 놓이므로 두 방향 키를 모두 받는다
+      const next = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1 + tabs.length, ArrowUp: i - 1 + tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
       if (i < 0 || next === undefined) return;
       e.preventDefault();
       setTab(tabs[next % tabs.length], true);
@@ -570,33 +737,69 @@
     const fetchBoard = latestOnly("ws:board"), fetchPreview = latestOnly("ws:topic"), fetchDetail = latestOnly("ws:topic");
     const fetchFound = latestOnly("mem:search");
 
-    function chipHtml(s) {
-      return `<button class="agent" draggable="true" data-sid="${esc(s.session_id)}" data-key="s:${esc(s.session_id)}"
-        title="마지막 활동 ${esc(shortDate(s.last_seen))} — 끌어 옮기거나 Enter로 주제 이동"><span class="grip" aria-hidden="true">⠿</span>${esc(s.label)}</button>`;
+    const tidOf = (v) => (v === "" ? null : Number(v)); // 선택값·data-tid의 "" = 주제 없음 (Number("")는 0)
+    /** 상위 주제 이름들 (넓은 것부터) — 보드의 parent_id를 따라 올라간다 */
+    function ancestry(t) {
+      const by = new Map(board.topics.map((x) => [x.id, x]));
+      const up = [];
+      for (let p = by.get(t.parent_id); p; p = by.get(p.parent_id)) up.unshift(p.name);
+      return up;
+    }
+    /** 선택 목록에 쓰는 주제 이름 — 하위는 상위 경로를 붙인다 */
+    const pathName = (t) => [...ancestry(t), t.name].join(" › ");
+    /** "없음"(또는 "전체") + 주제 목록(계층 순서), skip의 id는 뺀다 */
+    const topicOptions = (none, skip = new Set()) => `<option value="">${none}</option>${board.topics
+      .filter((t) => !skip.has(t.id)).map((t) => `<option value="${t.id}">${esc(pathName(t))}</option>`).join("")}`;
+    /** 기본 주제 확인란 설명 — 다른 주제가 이미 기본이면 알린다 (기본은 하나뿐이라 저장하면 그쪽이 풀린다) */
+    function defaultNote(el, selfId) {
+      const other = board.topics.find((x) => x.is_default && x.id !== selfId);
+      el.textContent = other ? `지금 기본 주제: ${other.name} — 저장하면 바뀐다` : "";
+      el.hidden = !other;
+    }
+    /** 폴더 줄의 어긋남 표시 — 아이콘과 글자로 (색만으로 구분하지 않는다) */
+    const folderFlags = (t, f) =>
+      (t.missing.includes(f) ? `<span class="flag">${ic("alert")}없는 폴더</span>` : "") +
+      (t.outside.includes(f) ? `<span class="flag">${ic("alert")}상위 폴더 밖</span>` : "");
+
+    // tid: 칩을 그리는 카드의 주제 (null = 주제 없음). 한 세션이 여러 카드에 나오므로 data-key에 카드를 넣는다
+    function chipHtml(s, tid) {
+      return `<button class="agent" draggable="true" data-sid="${esc(s.session_id)}" data-key="s:${esc(s.session_id)}:${tid ?? ""}"
+        title="마지막 활동 ${esc(shortDate(s.last_seen))}${s.recommend_off ? " · 권장 질문 꺼짐" : ""} — 끌어 옮기거나 Enter로 주제 메뉴">${ic("grip")}${esc(s.label)}</button>`;
     }
     function renderBoard() {
-      const ids = new Set(board.topics.map((t) => t.id));
-      const of = (tid) => board.sessions.filter((s) => (ids.has(s.topic_id) ? s.topic_id : null) === tid);
-      const cards = board.topics.map((t) => `
+      // 칩은 적용 주제의 카드에만 — 상속·기본 주제로만 활성인 카드에는 그리지 않는다
+      const on = (tid) => board.sessions.filter((s) => s.topics.some((x) => x.id === tid && x.applied));
+      const cards = board.topics.map((t) => {
+        const up = ancestry(t);
+        return `
         <div class="tcard${t.id === openTid ? " sel" : ""}" data-tid="${t.id}">
-          <h2><button class="tcard-open" data-key="t:${t.id}" aria-controls="preview" aria-expanded="${t.id === openTid}">${esc(t.name)}</button></h2>
-          <p class="tmeta">기억 ${t.memberCount} · 폴더 ${t.folders.length}</p>
-          ${of(t.id).map(chipHtml).join("")}
-        </div>`);
-      const loose = of(null);
+          ${up.length ? `<p class="tpath">${esc(up.join(" › "))}</p>` : ""}
+          <h2><button class="tcard-open" data-key="t:${t.id}" aria-controls="preview" aria-expanded="${t.id === openTid}">${esc(t.name)}</button>${
+            t.is_default ? '<span class="tag">기본</span>' : ""}</h2>
+          <p class="tmeta"><span>${ic("memory")}기억 ${t.memberCount}</span><span>${ic("folder")}폴더 ${t.folders.length}</span>${
+            t.missing.length ? `<span class="flag">${ic("alert")}없는 폴더 ${t.missing.length}</span>` : ""}${
+            t.outside.length ? `<span class="flag">${ic("alert")}상위 폴더 밖 ${t.outside.length}</span>` : ""}</p>
+          ${on(t.id).map((s) => chipHtml(s, t.id)).join("")}
+        </div>`;
+      });
+      const loose = board.sessions.filter((s) => !s.topics.some((x) => x.applied));
       cards.push(`
         <div class="tcard none" data-tid="">
           <h2>주제 없음</h2>
-          <p class="tmeta">${loose.length ? "주제를 정하지 않은 세션" : "주제 없는 세션이 없습니다"}</p>
-          ${loose.map(chipHtml).join("")}
+          <p class="tmeta">${loose.length ? "적용한 주제가 없는 세션" : "주제 없는 세션이 없습니다"}</p>
+          ${loose.map((s) => chipHtml(s, null)).join("")}
         </div>`);
-      // 열린 이동 폼은 다시 그리면 사라지므로 선택값·포커스 위치를 기억했다가 새 칩 아래에 다시 연다
+      // 열린 이동 폼은 다시 그리면 사라지므로 선택값·포커스 위치를 기억했다가 같은 카드의 새 칩 아래에 다시 연다
       const mv = $("board").querySelector(".move");
-      const keep = mv && { sid: mv.dataset.sid, v: mv.querySelector("select").value,
+      const keep = mv && { sid: mv.dataset.sid, tid: mv.dataset.tid, v: mv.querySelector("select").value,
         focus: mv.contains(document.activeElement) ? document.activeElement.dataset.mv : null };
-      if (!paint($("board"), cards.join("")) || !keep) return;
-      const chip = $("board").querySelector(`.agent[data-sid="${CSS.escape(keep.sid)}"]`);
+      // 칩이 다른 카드로 옮겨 가면 data-key가 바뀐다 — 그 세션의 남은 칩으로 포커스를 넘긴다
+      const held = document.activeElement?.closest?.("#board .agent, #board .move")?.dataset.sid;
+      if (!paint($("board"), cards.join(""))) return;
+      const chip = keep && $("board").querySelector(`.tcard[data-tid="${keep.tid}"] .agent[data-sid="${CSS.escape(keep.sid)}"]`);
       if (chip) openMove(chip, keep);
+      if (held && !$("board").contains(document.activeElement))
+        $("board").querySelector(`.agent[data-sid="${CSS.escape(held)}"]`)?.focus();
     }
 
     function renderPreview() {
@@ -605,11 +808,11 @@
       paint($("preview"), `
         <div class="pv-head">
           <h2>${esc(t.name)}</h2>
-          <button class="pv-close" data-act="close" data-key="pv:close" aria-label="미리보기 닫기">✕</button>
+          <button class="pv-close subtle icon" data-act="close" data-key="pv:close" aria-label="미리보기 닫기">${ic("close")}</button>
         </div>
         <p class="pv-desc">${t.description ? esc(t.description) : '<span class="muted">설명 없음</span>'}</p>
-        <h3 class="lbl">작업공간 폴더</h3>
-        ${t.folders.length ? `<ul class="pv-list">${t.folders.map((f) => `<li class="path">${esc(f)}</li>`).join("")}</ul>`
+        <h3 class="lbl">참조 폴더</h3>
+        ${t.folders.length ? `<ul class="pv-list">${t.folders.map((f) => `<li class="path">${esc(f)}${folderFlags(t, f)}</li>`).join("")}</ul>`
           : '<p class="muted">폴더 없음</p>'}
         <h3 class="lbl">${members.length ? `소속 기억 상위 ${top.length} / ${members.length} · 주제 신뢰도순` : "소속 기억"}</h3>
         ${top.length ? `<ul class="pv-list pv-mem">${top.map((m) => `
@@ -617,8 +820,8 @@
             <span class="pv-area">${esc(m.area)}</span><span class="num" title="주제 신뢰도">${m.topic_confidence}</span></li>`).join("")}</ul>`
           : '<p class="muted">소속 기억 없음</p>'}
         <div class="pv-actions">
-          <button class="primary" data-act="detail" data-key="pv:detail">자세히 보기 →</button>
-          <button data-act="delete" data-key="pv:delete">삭제</button>
+          <button class="primary" data-act="detail" data-key="pv:detail">자세히 보기</button>
+          <button data-act="delete" data-key="pv:delete">주제 삭제</button>
         </div>`);
       $("preview").hidden = false;
     }
@@ -637,6 +840,10 @@
       if (!r) return;
       board = r;
       renderBoard();
+      // Memory 탭 주제 필터의 목록 — 고른 주제가 지워졌으면 "전체"로 (id 셋은 ws:changed가 다시 받는다)
+      const v = $("flt-topic").value;
+      paint($("flt-topic"), topicOptions("전체"));
+      $("flt-topic").value = board.topics.some((t) => String(t.id) === v) ? v : "";
       await Promise.all([loadPreview(), loadDetail()]);
     }
     async function openPreview(id) {
@@ -673,8 +880,21 @@
       // 고치는 중인 칸은 덮지 않는다 — 다른 곳의 변경 방송이 입력을 지우지 않도록
       for (const [id, v] of [["dt-name", t.name], ["dt-desc", t.description]])
         if (document.activeElement !== $(id)) $(id).value = v;
+      $("dt-tag").hidden = !t.is_default;
+      // 상위 주제 — 자기 자신과 후손은 고를 수 없다(순환). 보드는 계층 순서라 상위가 먼저 나온다
+      const below = new Set([t.id]);
+      for (const x of board.topics) if (below.has(x.parent_id)) below.add(x.id);
+      const sel = $("dt-parent");
+      // 어긋남으로 거부된 값은 덮지 않는다 — "그대로 저장"이 그 값을 보낸다
+      const v = retry || parentByKey ? sel.value : String(t.parent_id ?? "");
+      paint(sel, topicOptions("없음", below));
+      sel.value = [...sel.options].some((o) => o.value === v) ? v : "";
+      paint($("dt-children"), detail.children.length
+        ? detail.children.map((c) => `<li>${esc(c.name)}</li>`).join("") : '<li class="muted">하위 주제 없음</li>');
+      $("dt-default").checked = Boolean(t.is_default);
+      defaultNote($("dt-default-note"), t.id);
       paint($("dt-folders"), t.folders.length ? t.folders.map((f, i) => `
-        <li><span class="path">${esc(f)}</span><button class="x" data-act="rm-folder" data-i="${i}" data-key="dt:f:${i}" aria-label="폴더 삭제: ${esc(f)}">✕</button></li>`).join("")
+        <li><span class="path">${esc(f)}${folderFlags(t, f)}</span><button class="x" data-act="rm-folder" data-i="${i}" data-key="dt:f:${i}" aria-label="폴더 삭제: ${esc(f)}" title="폴더 삭제">${ic("close")}</button></li>`).join("")
         : '<li class="muted">폴더 없음</li>');
       paint($("dt-sessions"), sessions.length ? sessions.map((s) => `
         <li><span>${esc(s.label)}</span><span class="ago" title="마지막 활동 ${esc(shortDate(s.last_seen))} (UTC)">${esc(ago(s.last_seen))}</span></li>`).join("")
@@ -687,11 +907,11 @@
           <td><span class="chip">${secDot(m)}${esc(m.section)}</span></td>
           <td><b class="dt-area">${esc(m.area)}</b><span class="dt-rule">${esc(m.rule)}</span></td>
           <td class="dt-tc"><span class="num">${m.topic_confidence}</span>
-            <button class="react" data-act="up" data-id="${m.id}" data-key="dt:m:${m.id}:up" title="이 주제에서 맞았음 — 주제 신뢰도 +1" aria-label="#${m.id} 주제 신뢰도 올리기">👍</button><button class="react" data-act="down" data-id="${m.id}" data-key="dt:m:${m.id}:down" title="이 주제에서 틀렸음 — 주제 신뢰도 −1" aria-label="#${m.id} 주제 신뢰도 내리기">👎</button></td>
+            <button class="react" data-act="up" data-id="${m.id}" data-key="dt:m:${m.id}:up" title="이 주제에서 맞았음: 주제 신뢰도 +1" aria-label="#${m.id} 주제 신뢰도 올리기">${ic("like")}</button><button class="react" data-act="down" data-id="${m.id}" data-key="dt:m:${m.id}:down" title="이 주제에서 틀렸음: 주제 신뢰도 −1" aria-label="#${m.id} 주제 신뢰도 내리기">${ic("dislike")}</button></td>
           <td class="num dt-gc" title="전체 신뢰도 — Memory 탭에서 바꾼다">${m.confidence}</td>
           <td class="actions"><button data-act="unlink" data-id="${m.id}" data-key="dt:m:${m.id}:out" title="주제에서만 뺀다 — 기억은 지우지 않는다">빼기</button></td>
         </tr>`).join("")
-        : '<tr class="empty"><td colspan="6">소속 기억이 없습니다 — ‘+ 기억 추가’로 소속시키세요.</td></tr>');
+        : '<tr class="empty"><td colspan="6">소속된 기억이 없습니다. ‘기억 추가’로 이 주제에 넣으세요.</td></tr>');
       renderFound();
       if (from && !$("detail").contains(document.activeElement))
         $({ "dt-folders": "dt-folder", "dt-rows": "dt-add", "dt-results": "dt-q" }[from]).focus();
@@ -733,6 +953,7 @@
       const hadFocus = $("detail").contains(document.activeElement);
       const tid = detailTid;
       detailTid = detail = found = null;
+      showDtError(null); // 남은 "그대로 저장"이 닫힌 주제로 보내지 않게
       $("detail").hidden = true;
       $("ws-main").hidden = false;
       if (!hadFocus) return;
@@ -741,19 +962,53 @@
         : document.querySelector(`[data-key="t:${tid}"]`);
       (back ?? $("btn-topic-new")).focus();
     }
-    /** 상세 안 오류 줄 — null이면 숨긴다 */
+    let retry = null; // 폴더 어긋남으로 거부된 저장 요청 — "그대로 저장"이 바꾸지 않고 다시 보낸다
+    let parentByKey = false; // 상위 주제 선택란을 키보드로 바꾸는 중 — 아직 저장하지 않은 값
+    /** 상세 안 오류 줄 — null이면 숨긴다. 폴더 어긋남은 서버 문구 그대로 + "그대로 저장" */
     function showDtError(e) {
-      $("dt-error").textContent = e ? `요청 실패: ${String(e.message ?? e).replace(/^Error: /, "")}` : "";
+      const msg = e ? String(e.message ?? e).replace(/^Error: /, "") : ""; // 서버가 String(err)로 보낸다
+      const warn = msg.startsWith("폴더 어긋남");
+      retry = warn ? e.again ?? null : null;
+      $("dt-error").textContent = !e ? "" : warn ? msg : `요청 실패: ${msg}`;
       $("dt-error").hidden = !e;
+      $("dt-retry").hidden = !retry;
+      // 다른 이유로 거부된 상위·기본 선택은 저장된 값으로 되돌린다 (실패는 다시 그리지 않으므로). 이름·설명 칸은 고치게 남긴다
+      if (e && !warn && detail) {
+        $("dt-parent").value = String(detail.topic.parent_id ?? "");
+        $("dt-default").checked = Boolean(detail.topic.is_default);
+      }
     }
     /** 상세의 이벤트 핸들러 — 실패는 전역 alert 대신 상세 안에 표시하고, 성공하면 지난 오류를 지운다 */
     const dtAct = (fn) => async (ev) => {
       try { await fn(ev); showDtError(null); } catch (e) { showDtError(e); }
     };
     // 변경 요청만 보낸다 — 화면은 서버의 ws:changed 방송(보낸 소켓 포함)으로 다시 조회된다
-    const setFolders = (folders) => req("ws:topic:update", { id: detailTid, folders });
+    /** 주제 저장 — 실패하면 보낸 요청을 오류에 실어 둔다 (다시 거부돼도 같은 길로 "그대로 저장"이 남는다) */
+    async function sendTopic(p) {
+      try { return await req("ws:topic:update", p); } catch (e) { e.again = p; throw e; }
+    }
+    const saveTopic = (fields) => sendTopic({ id: detailTid, ...fields });
+    const setFolders = (folders) => saveTopic({ folders });
+    $("dt-retry").onclick = dtAct(async () => {
+      const p = retry;
+      await sendTopic(p);
+      if (p.folders?.includes($("dt-folder").value.trim())) $("dt-folder").value = ""; // 거부됐던 폴더 추가가 저장됨
+      $(p.folders ? "dt-folder" : "dt-parent").focus(); // 단추가 숨겨지므로 바꾼 칸으로
+    });
 
     $("dt-back").onclick = closeDetail;
+    // 방향키는 누를 때마다 change가 난다 — 지나가는 값마다 저장하지 않게, 키보드로 바꾼 값은 Enter나 포커스가 떠날 때 저장한다
+    const saveParent = () => {
+      parentByKey = false;
+      const v = tidOf($("dt-parent").value);
+      if (!detail || v === (detail.topic.parent_id ?? null)) return; // 바뀐 것이 없으면 보내지 않는다 (남은 오류 줄도 그대로)
+      return dtAct(() => saveTopic({ parentId: v }))();
+    };
+    $("dt-parent").addEventListener("keydown", (e) => { if (e.key === "Enter") saveParent(); else parentByKey = true; });
+    $("dt-parent").addEventListener("pointerdown", () => { parentByKey = false; });
+    $("dt-parent").addEventListener("change", () => { if (!parentByKey) saveParent(); });
+    $("dt-parent").addEventListener("blur", () => { if (parentByKey) saveParent(); });
+    $("dt-default").addEventListener("change", dtAct(() => saveTopic({ isDefault: $("dt-default").checked })));
     for (const [id, field] of [["dt-name", "name"], ["dt-desc", "description"]]) {
       const el = $(id);
       const saved = () => detail?.topic[field] ?? "";
@@ -761,7 +1016,7 @@
         const v = el.value.trim();
         if (!detail || v === saved()) return;
         if (field === "name" && !v) return void (el.value = saved()); // 이름은 비울 수 없다
-        await req("ws:topic:update", { id: detailTid, [field]: v }); // 이름 중복 등 실패는 dt-error에 표시, 입력은 남겨 고치게 한다
+        await saveTopic({ [field]: v }); // 이름 중복 등 실패는 dt-error에 표시, 입력은 남겨 고치게 한다
       }));
       el.addEventListener("keydown", (e) => {
         if (e.key === "Enter") el.blur(); // 저장은 change가 한다
@@ -817,44 +1072,67 @@
       await req("ws:topic:link", { topicId: detailTid, memoryIds: [Number(b.dataset.id)] });
     }));
 
-    /** 세션의 주제 변경 — 주제가 같으면 요청하지 않는다. 보드는 ws:changed로 갱신 */
-    async function moveSession(sid, tid) {
-      const s = board.sessions.find((x) => x.session_id === sid);
-      if (!s || (s.topic_id ?? null) === tid) return;
-      await req("ws:session:set", { sessionId: sid, topicId: tid });
+    // 세션의 주제 변경은 요청 한 번 — 빼고 더하기를 두 번 보내면 그 사이 상태 파일이 한 번 더 바뀐다. 보드는 ws:changed로 갱신
+    const appliedOf = (sid) => board.sessions.find((x) => x.session_id === sid)?.topics.filter((t) => t.applied).map((t) => t.id) ?? [];
+    /** 옮기기 — from: 칩이 있던 카드의 주제, to: 대상 카드의 주제 (null = 주제 없음 = 전부 해제) */
+    async function moveSession(sid, from, to) {
+      if (from === to) return;
+      if (to === null) return void (await req("ws:session:set", { sessionId: sid, topicId: null }));
+      const cur = appliedOf(sid);
+      if (cur.includes(to)) return; // 이미 적용한 주제
+      await req("ws:session:set", { sessionId: sid, topicIds: [...cur.filter((x) => x !== from), to] });
     }
-    const cardTid = (card) => (card.dataset.tid === "" ? null : Number(card.dataset.tid));
+    /** 추가로 적용 — 이미 적용했거나 "주제 없음"이면 보내지 않는다 */
+    async function addSession(sid, to) {
+      if (to === null || appliedOf(sid).includes(to)) return;
+      await req("ws:session:set", { sessionId: sid, topicIds: [to], add: true });
+    }
+    const cardTid = (card) => tidOf(card.dataset.tid);
 
-    // 칩 클릭(Enter/Space 포함) → 카드 안에 주제 선택 폼. 드래그의 키보드 대안
+    // 칩 클릭(Enter/Space 포함) → 카드 안에 주제 메뉴 폼. 드래그의 키보드 대안
     // keep: 보드를 다시 그린 뒤 다시 열 때의 { v: 선택값, focus: 포커스가 있던 컨트롤(data-mv) }
     function openMove(chip, keep) {
       document.querySelector("#board .move")?.remove();
-      const s = board.sessions.find((x) => x.session_id === chip.dataset.sid);
-      const cur = cardTid(chip.closest(".tcard"));
+      const sid = chip.dataset.sid;
+      const s = board.sessions.find((x) => x.session_id === sid);
+      const from = cardTid(chip.closest(".tcard"));
       const form = document.createElement("form");
       form.className = "move";
-      form.dataset.sid = chip.dataset.sid;
+      form.dataset.sid = sid;
+      form.dataset.tid = from ?? "";
       form.innerHTML = `
-        <select data-mv="sel" aria-label="${esc(s?.label ?? "")} — 옮길 주제">
-          ${board.topics.map((t) => `<option value="${t.id}"${t.id === cur ? " selected" : ""}>${esc(t.name)}</option>`).join("")}
-          <option value=""${cur == null ? " selected" : ""}>주제 없음</option>
+        <select data-mv="sel" aria-label="${esc(s?.label ?? "")} — 옮기거나 적용할 주제">
+          ${board.topics.map((t) => `<option value="${t.id}"${t.id === from ? " selected" : ""}>${esc(pathName(t))}</option>`).join("")}
+          <option value=""${from == null ? " selected" : ""}>주제 없음</option>
         </select>
-        <button type="submit" class="primary" data-mv="go">이동</button>
+        <button type="submit" class="primary" data-mv="go">옮기기</button>
+        <button type="button" data-act="add" data-mv="add">추가로 적용</button>
+        ${from == null ? "" : '<button type="button" data-act="out" data-mv="out">이 주제 빼기</button>'}
+        <button type="button" data-act="rec" data-mv="rec">${s?.recommend_off ? "권장 질문 켜기" : "권장 질문 끄기"}</button>
         <button type="button" data-act="cancel" data-mv="cancel">취소</button>`;
       const close = () => { form.remove(); chip.focus(); };
+      const to = () => tidOf(form.querySelector("select").value);
       form.onsubmit = async (e) => {
         e.preventDefault();
-        const v = form.querySelector("select").value;
-        await moveSession(chip.dataset.sid, v === "" ? null : Number(v));
+        await moveSession(sid, from, to());
         close();
       };
-      form.querySelector('[data-act="cancel"]').onclick = close;
+      // 실패하면 폼을 닫지 않는다 — 오류는 알림 줄(unhandledrejection)이 보인다. 권장 단추는 글자를 그린 그때의 상태로 보낸다
+      // (권장 상태가 바뀌면 칩 title이 바뀌어 보드가 다시 그려지고 이 폼도 새 상태로 다시 열린다)
+      form.addEventListener("click", async (e) => {
+        const act = e.target.closest("button")?.dataset.act;
+        if (act === "add") await addSession(sid, to());
+        else if (act === "out") await req("ws:session:set", { sessionId: sid, topicIds: [from], remove: true });
+        else if (act === "rec" && s) await req("ws:session:set", { sessionId: sid, recommendOff: !s.recommend_off });
+        else if (act !== "cancel") return;
+        close();
+      });
       form.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); close(); } });
       chip.after(form);
       const sel = form.querySelector("select");
       if (!keep) return sel.focus();
       if ([...sel.options].some((o) => o.value === keep.v)) sel.value = keep.v; // 그사이 지워진 주제면 현재 주제 유지
-      if (keep.focus) form.querySelector(`[data-mv="${keep.focus}"]`).focus();
+      if (keep.focus) form.querySelector(`[data-mv="${keep.focus}"]`)?.focus();
     }
 
     $("board").addEventListener("click", (ev) => {
@@ -864,14 +1142,16 @@
       const card = ev.target.closest(".tcard");
       if (card && !card.classList.contains("none")) openPreview(cardTid(card));
     });
-    // 드래그 — 칩의 session_id를 실어 카드에 떨군다 ("주제 없음" 카드 = 해제)
+    // 드래그 — 칩의 session_id와 원래 카드의 주제를 실어 카드에 떨군다 ("주제 없음" 카드 = 전부 해제)
     // 전용 MIME으로 칩 드래그를 구분한다 — 텍스트·파일 드래그는 강조·처리하지 않는다 (dragover에선 getData 불가, types만 보인다)
     const SID_MIME = "application/x-nunchi-sid";
+    const FROM_MIME = "application/x-nunchi-from"; // 원래 카드의 data-tid ("" = 주제 없음)
     const isChipDrag = (ev) => ev.dataTransfer?.types.includes(SID_MIME);
     $("board").addEventListener("dragstart", (ev) => {
       const chip = ev.target.closest?.(".agent");
       if (!chip) return;
       ev.dataTransfer.setData(SID_MIME, chip.dataset.sid);
+      ev.dataTransfer.setData(FROM_MIME, chip.closest(".tcard").dataset.tid);
       ev.dataTransfer.effectAllowed = "move";
     });
     $("board").addEventListener("dragover", (ev) => {
@@ -889,7 +1169,7 @@
       if (!card || !isChipDrag(ev)) return;
       ev.preventDefault();
       card.classList.remove("drop");
-      await moveSession(ev.dataTransfer.getData(SID_MIME), cardTid(card));
+      await moveSession(ev.dataTransfer.getData(SID_MIME), tidOf(ev.dataTransfer.getData(FROM_MIME)), cardTid(card));
     });
 
     $("preview").addEventListener("click", async (ev) => {
@@ -900,7 +1180,7 @@
     });
     // 미리보기·상세 공용 삭제 — 둘 다 닫고 보드로
     async function deleteTopic(t) {
-      if (!confirm(`주제 '${t.name}'을 삭제할까요? 기억은 지워지지 않습니다.`)) return;
+      if (!(await ask(`주제 ‘${t.name}’을 삭제할까요?`, "소속 기억은 지워지지 않습니다.", "주제 삭제"))) return;
       await req("ws:topic:remove", { id: t.id });
       if (detailTid === t.id) closeDetail();
       closePreview();
@@ -910,6 +1190,9 @@
     // 새 주제 폼 — 서버 오류(ok:false)는 alert 대신 폼 안에 표시. 기존 주제 수정은 상세 화면에서 한다
     $("btn-topic-new").onclick = () => {
       for (const id of ["td-name", "td-desc", "td-folders"]) $(id).value = "";
+      $("td-parent").innerHTML = topicOptions("없음");
+      $("td-default").checked = false;
+      defaultNote($("td-default-note"), null);
       $("td-error").hidden = true;
       $("topic-dialog").showModal();
       $("td-name").focus();
@@ -921,6 +1204,8 @@
         name: $("td-name").value.trim(),
         description: $("td-desc").value.trim(),
         folders: $("td-folders").value.split("\n").map((s) => s.trim()).filter(Boolean),
+        parentId: tidOf($("td-parent").value),
+        isDefault: $("td-default").checked,
       };
       const submit = $("topic-form").querySelector('button[type="submit"]');
       submit.disabled = true; // 응답 전 두 번 제출(중복 생성) 방지
@@ -940,7 +1225,12 @@
 
     socket.on("connect", loadBoard);
     // 다른 탭·에이전트·mem:* 변경 포함. 첨부 줄은 주제 이름을 보드에서 가져오므로 보드 다음에
-    socket.on("ws:changed", async () => { await loadBoard(); await loadMemTopics(); });
+    // 주제 필터가 켜져 있으면 태그가 바뀌었을 수 있으니 id를 다시 받아 목록을 다시 거른다
+    socket.on("ws:changed", async () => {
+      await loadBoard();
+      await loadMemTopics();
+      if (tagged && (await loadTagged())) await search();
+    });
   </script>
 </body>
 </html>

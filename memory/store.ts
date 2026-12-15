@@ -7,9 +7,10 @@
 import type { Database } from "bun:sqlite";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { applyTopicSchema } from "./topics.ts";
+import { promptTokens, stem } from "./tokens.ts";
 
 export type MemorySection = "punish" | "recommend" | "env" | "task" | "observe";
-/** 권장 항목의 종류 — level=강도 권고(과잉이었음), method=방법 기록(예측보다 좋았음·사용자가 좋다고 함) */
+/** 권장 항목의 종류 — level=강도 권고(과잉이었음), method=방법 기록(판단보다 결과가 좋았음·사용자가 좋다고 함) */
 export type MemoryKind = "level" | "method";
 
 /** kind 정합성 규칙: recommend만 kind를 가지며, 없으면 level */
@@ -64,6 +65,14 @@ export interface NewMemoryEntry {
   kind?: MemoryKind | null;
 }
 
+/** 키워드 형식 검사 — 쉼표로 나뉜 짧은 낱말 3개 이상. 보강 CLI의 오류 문구 같은 문장을 걸러낸다
+ *  (문장이 keywords에 들어가면 trigram 검색에서 그 안의 모든 단어에 걸린다) */
+export function validKeywords(k: unknown): k is string {
+  if (typeof k !== "string" || k.length > 500) return false;
+  const items = k.split(",").map((s) => s.trim());
+  return items.length >= 3 && items.every((s) => s && s.length <= 40 && s.split(/\s+/).length <= 4);
+}
+
 /** 상시 주입 코어 기준: (punish OR recommend·method) AND confidence >= 3 (SKILL.md의 '높음') */
 export const CORE_CONFIDENCE = 3;
 
@@ -88,6 +97,8 @@ export interface MemoryTree {
   siblings: MemoryEntry[];
   /** 자유 참조 */
   refs: MemoryEntry[];
+  /** 이 항목을 자유 참조로 가리키는 항목 (역참조), id 순 */
+  backrefs: MemoryEntry[];
 }
 
 const COLS = "id, section, area, rule, evidence, confidence, kind, updated_at";
@@ -277,6 +288,12 @@ export function rebuildDerived(db: Database): void {
         case "add":
         case "observe":
         case "promote":
+          if (ev.type === "promote" && p.into) {
+            // 흡수 승격: 기존 항목이 대상이라 행을 만들지 않는다
+            for (const sid of (p.sources as number[]) ?? [])
+              db.run(`UPDATE memory SET promoted_to = ? WHERE id = ?`, [ev.entry_id, sid]);
+            break;
+          }
           ins.run(ev.entry_id, p.section as string, p.area as string, p.rule as string,
             p.evidence as string, (p.confidence as number) ?? 1,
             fixKind(p.section as MemorySection, p.kind as MemoryKind | undefined), ev.ts);
@@ -328,13 +345,6 @@ export function rebuildDerived(db: Database): void {
   })();
 }
 
-/** 한국어 어절 끝 조사 — 떼어낸 어간은 원래 어절의 접두사라 부분 문자열 검색의 회수를 줄이지 않는다.
- *  ponytail: 조사 목록 휴리스틱 — 어미(고쳐줘·확인해줘)는 다루지 않는다. 형태소 분석이 필요해지면 교체 */
-const JOSA = /(에서|으로|에게|까지|부터|처럼|보다|한테|이나|이랑|하고|[은는이가을를의에도만와과로랑])$/;
-const stem = (w: string): string => {
-  const s = w.replace(JOSA, "");
-  return s !== w && [...s].length >= 2 ? s : w;
-};
 
 export function createMemoryStore(db: Database) {
   applyMemorySchema(db);
@@ -424,6 +434,13 @@ export function createMemoryStore(db: Database) {
   const allStmt = db.prepare(
     `SELECT ${COLS} FROM memory WHERE id != ? AND section != 'observe' ORDER BY updated_at DESC`
   );
+  // 유사 후보 대상 — 승격된 관찰은 뺀다 (승격 대상 항목이 대신 후보가 된다)
+  const simStmt = db.prepare(
+    `SELECT ${COLS} FROM memory WHERE id != ? AND promoted_to IS NULL ORDER BY updated_at DESC`
+  );
+  const backrefStmt = db.prepare(
+    `SELECT ${COLS}, refs FROM memory WHERE id != ? AND refs != '[]' ORDER BY id`
+  );
   const exportStmt = db.prepare(
     `SELECT seq, ts, type, entry_id, parent_id, refs, payload FROM events ORDER BY seq`
   );
@@ -468,6 +485,9 @@ export function createMemoryStore(db: Database) {
           // 신뢰도 5인 level을 method로 바꿔 곧바로 코어에 넣는 경로를 막는다 (지정 신뢰도보다 우선)
           if (kind !== null) clean.confidence = 1;
         }
+        // 작업 기록의 절차(rule)가 바뀌면 그동안의 재확인은 새 절차의 것이 아니다 — 1로 되돌린다 (지정 신뢰도보다 우선).
+        // 대시보드는 저장마다 모든 필드를 재전송하므로 필드 유무가 아니라 값이 바뀌었는지로 판정한다
+        if (section === "task" && clean.rule !== undefined && clean.rule !== cur.rule) clean.confidence = 1;
         applyFields(cur, clean);
         logEvent("edit", id, clean);
         return true;
@@ -529,11 +549,24 @@ export function createMemoryStore(db: Database) {
     setKeywords(id: number, updatedAt: string, keywords: string): void {
       keywordsStmt.run(keywords, id, updatedAt);
     },
+    /** 형식에 맞지 않는 키워드를 비우고, 키워드가 없는 항목 id를 반환한다 (관찰 제외 — 보강 대상).
+     *  keywords는 파생 보강이라 저널·updated_at을 건드리지 않는다 */
+    repairKeywords(): number[] {
+      const rows = db.prepare(`SELECT id, keywords FROM memory WHERE section != 'observe'`).all() as
+        { id: number; keywords: string }[];
+      for (const r of rows)
+        if (r.keywords && !validKeywords(r.keywords)) db.run(`UPDATE memory SET keywords = '' WHERE id = ?`, [r.id]);
+      return rows.filter((r) => !validKeywords(r.keywords)).map((r) => r.id);
+    },
     /** 다중 쿼리 OR-병합 검색. 쿼리는 공백 단위 단어로 나눠 각각 찾는다 (다단어 구문을
      *  통째로 매칭하면 거의 항상 0건). 단어는 한국어 끝 조사를 뗀 어간으로 찾는다.
      *  3글자 이상은 FTS(BM25), 3글자 미만·무결과는 LIKE 폴백. 걸린 단어 수 → BM25 순으로 정렬.
-     *  strict(훅 자동 주입): 2글자 ASCII(PR·UI·id)는 영어 단어 속 부분 문자열에 다 걸려 버리고,
-     *  2글자 단어 하나만 걸린 항목은 근거가 약해 뺀다 — 3글자 이상 단어나 단어 둘이 걸려야 한다.
+     *  strict(훅 자동 주입): 2글자 영문(PR·UI·DB)은 영어 단어 속 부분 문자열에 다 걸리므로 단어 경계로만
+     *  일치시키고(그 밖의 2글자 ASCII는 버린다), 2글자 단어 하나만 걸린 항목은 근거가 약해 뺀다 —
+     *  3글자 이상 단어(또는 경계 일치한 2글자 영문)나 단어 둘이 걸려야 한다.
+     *  3글자 영문(git·mcp·dev)은 area에 단어 경계로 걸릴 때만, 보조 단어로만 센다 — 흔해서(git이 항목 절반에 걸린다) 본문까지 보면
+     *  추가·확인 같은 흔한 2글자 단어와 짝지어 무관한 항목을 올린다.
+     *  작업 기록은 area(작업 유형)에 걸린 단어가 있어야 한다 — 본문이 길어 일반어가 어딘가에 걸리기 쉽다.
      *  모델 쿼리 확장(nunchi_search)과 훅 자동 주입이 공유하는 유일한 검색 경로 */
     search(
       queries: string[],
@@ -541,7 +574,7 @@ export function createMemoryStore(db: Database) {
       onlyIds?: number[]; excludeIds?: number[] } = {}
     ): MemoryEntry[] {
       const limit = opts.limit ?? 3;
-      const best = new Map<number, MemoryEntry & { rank: number; hits: number; long: boolean }>();
+      const best = new Map<number, MemoryEntry & { rank: number; hits: number; long: boolean; areaHit: boolean }>();
       let pseudo = 1e9; // LIKE 결과는 랭크가 없다 — FTS 결과 뒤에 도착 순으로
       const words = new Set(
         queries
@@ -551,7 +584,10 @@ export function createMemoryStore(db: Database) {
       );
       for (const q of words) {
         const long = [...q].length >= 3;
-        if (opts.strict && !long && /^[\x00-\x7f]+$/.test(q)) continue;
+        const ascii2 = Boolean(opts.strict) && !long && /^[\x00-\x7f]+$/.test(q);
+        const short = Boolean(opts.strict) && /^[A-Za-z]{2,3}$/.test(q);
+        if (ascii2 && !short) continue;
+        const word = short ? new RegExp(`(?<![A-Za-z0-9])${q}(?![A-Za-z0-9])`, "i") : null;
         let rows: (MemoryEntry & { rank?: number })[] = [];
         if (long) {
           try {
@@ -568,19 +604,26 @@ export function createMemoryStore(db: Database) {
             rank: pseudo++,
           }));
         }
+        if (word)
+          rows = rows.filter((r) => {
+            const c = getStmt.get(r.id) as Row;
+            return (q.length === 3 ? [c.area] : [c.area, c.rule, c.evidence, c.keywords]).some((f) => word.test(f));
+          });
+        const lq = q.toLowerCase();
         for (const r of rows) {
           const prev = best.get(r.id);
           best.set(r.id, {
             ...r,
             rank: Math.min(r.rank ?? pseudo++, prev?.rank ?? Infinity),
             hits: (prev?.hits ?? 0) + 1,
-            long: long || (prev?.long ?? false),
+            long: (long && !(short && q.length === 3)) || ascii2 || (prev?.long ?? false),
+            areaHit: (prev?.areaHit ?? false) || (word ? word.test(r.area) : r.area.toLowerCase().includes(lq)),
           });
         }
       }
       let out = [...best.values()];
-      if (opts.strict) out = out.filter((r) => r.long || r.hits >= 2);
-      // 관찰(observe)은 명시 요청 시에만 — 자동 회수(훅)와 기본 검색을 오염시키지 않는다
+      if (opts.strict) out = out.filter((r) => (r.long || r.hits >= 2) && (r.section !== "task" || r.areaHit));
+      // 관찰(observe)은 명시 요청 시에만 — 자동 불러오기(훅)와 기본 검색을 오염시키지 않는다
       if (opts.sections) out = out.filter((r) => opts.sections!.includes(r.section));
       else out = out.filter((r) => r.section !== "observe");
       if (opts.excludeCore)
@@ -590,7 +633,7 @@ export function createMemoryStore(db: Database) {
       if (opts.excludeIds) out = out.filter((r) => !opts.excludeIds!.includes(r.id));
       // 걸린 단어 수 내림차순, 같으면 BM25 rank(음수, 낮을수록 관련) 오름차순
       out.sort((a, b) => b.hits - a.hits || a.rank - b.rank);
-      return out.slice(0, limit).map(({ rank: _r, hits: _h, long: _l, ...e }) => e);
+      return out.slice(0, limit).map(({ rank: _r, hits: _h, long: _l, areaHit: _a, ...e }) => e);
     },
     /** 관찰들 → 보정 항목 승격. 출처는 promote 이벤트의 sources와 관찰의 promoted_to로 보존 */
     promote(sources: number[], e: NewMemoryEntry): number {
@@ -613,6 +656,26 @@ export function createMemoryStore(db: Database) {
         return id;
       })();
     },
+    /** 관찰들을 기존 항목으로 흡수 승격 — 새 행을 만들지 않고 계보만 건다.
+     *  대상의 내용·신뢰도·updated_at은 그대로다 (다시 확인된 것은 confirm이 담당) */
+    promoteInto(sources: number[], target: number): boolean {
+      if (!sources.length) throw new Error("promote에는 근거 관찰 id가 1개 이상 필요하다");
+      return db.transaction(() => {
+        const t = getStmt.get(target) as Row | null;
+        if (!t) throw new Error(`대상 #${target} 없음`);
+        if (t.section === "observe")
+          throw new Error(`대상 #${target}은 관찰이다 — 관찰끼리는 promote(sources)로 묶는다`);
+        for (const sid of sources) {
+          const cur = getStmt.get(sid) as Row | null;
+          if (!cur) throw new Error(`관찰 #${sid} 없음`);
+          if (cur.section !== "observe") throw new Error(`#${sid}는 관찰(observe)이 아니다 (${cur.section})`);
+          if (cur.promoted_to != null) throw new Error(`#${sid}는 이미 #${cur.promoted_to}로 승격됨`);
+        }
+        for (const sid of sources) promoteMark.run(target, sid);
+        logEvent("promote", target, { sources, into: true });
+        return true;
+      })();
+    },
     /** 자유 참조 링크 병합 (비권위 — 지워도 canonical 훼손 없음) */
     link(id: number, refIds: number[]): boolean {
       return db.transaction(() => {
@@ -626,6 +689,26 @@ export function createMemoryStore(db: Database) {
         logEvent("link", id, { refs: clean }, null, clean);
         return true;
       })();
+    },
+    /** 기록 시 유사 후보 — 이 항목 area의 검색 단어가 다른 항목 area에 2개 이상 걸린 것 (관찰 포함).
+     *  근거: 2026-12-10 실측 21건 — 기존 검색 그대로는 정밀도 27%, area 2개 이상은 83%
+     *  (docs/superpowers/specs/2026-12-10-similar-candidates-lineage-design.md §4.1).
+     *  ponytail: 전 행 JS 필터 — 수백 행 규모, tree()의 도메인 형제와 같은 방식 */
+    similar(id: number, limit = 3): MemoryEntry[] {
+      const cur = getStmt.get(id) as Row | null;
+      if (!cur) return [];
+      const words = [...new Set(promptTokens(cur.area, 12).map(stem))]; // 스크립트·스크립트의 → 한 단어로 센다
+      // 2~3글자 영문(UI·git)은 단어 경계로만 — search(strict)와 같은 규칙
+      const hit = (q: string, area: string) =>
+        /^[A-Za-z]{2,3}$/.test(q)
+          ? new RegExp(`(?<![A-Za-z0-9])${q}(?![A-Za-z0-9])`, "i").test(area)
+          : area.toLowerCase().includes(q.toLowerCase());
+      return (simStmt.all(id) as MemoryEntry[])
+        .map((e) => ({ e, n: words.filter((q) => hit(q, e.area)).length }))
+        .filter((x) => x.n >= 2)
+        .sort((a, b) => b.n - a.n) // 안정 정렬 — 일치 수가 같으면 updated_at 내림차순이 유지된다
+        .slice(0, limit)
+        .map((x) => x.e);
     },
     /** 항목의 관계 트리: 승격 계보(canonical) + 도메인 형제(파생) + 자유 참조(비권위) */
     tree(id: number): MemoryTree | null {
@@ -652,6 +735,10 @@ export function createMemoryStore(db: Database) {
         domain,
         siblings,
         refs,
+        // ponytail: refs가 JSON 열이라 참조를 가진 행만 JS로 거른다 — 수백 행 규모
+        backrefs: (backrefStmt.all(id) as (MemoryEntry & { refs: string })[])
+          .filter((r) => (JSON.parse(r.refs) as number[]).includes(id))
+          .map(({ refs: _r, ...e }) => e),
       };
     },
     /** canonical 저널 전량 — JSONL 내보내기·감사용 */
