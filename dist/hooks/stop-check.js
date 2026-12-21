@@ -60,8 +60,8 @@ var __esm = (fn, res, err) => () => {
 var __require = import.meta.require;
 
 // hooks/config.ts
-import { readFileSync, existsSync } from "fs";
-import { join, isAbsolute } from "path";
+import { readFileSync, existsSync, mkdirSync, writeFileSync } from "fs";
+import { join, isAbsolute, dirname } from "path";
 import { homedir } from "os";
 import { fileURLToPath } from "url";
 async function readStdinJson() {
@@ -114,8 +114,36 @@ function loadConfig(projectDir) {
     "external-address": typeof merged["external-address"] === "string" && merged["external-address"].trim() ? merged["external-address"].trim() : null,
     "policy-priority": normalizePriority(merged["policy-priority"]),
     "check-agent-calls": Number.isInteger(merged["check-agent-calls"]) && merged["check-agent-calls"] >= 0 ? merged["check-agent-calls"] : DEFAULTS["check-agent-calls"],
+    "check-on-commit": merged["check-on-commit"] !== false,
+    "check-output": merged["check-output"] === true,
     "topic-recommend": merged["topic-recommend"] !== false
   };
+}
+function patchProjectConfig(projectDir, key, value) {
+  const check = EDITABLE_KEYS[key];
+  if (!check)
+    throw new Error(`\uBC14\uAFC0 \uC218 \uC5C6\uB294 \uC124\uC815: ${key}`);
+  if (value !== undefined && !check(value))
+    throw new Error(`\uC798\uBABB\uB41C \uAC12: ${key} = ${JSON.stringify(value)}`);
+  const p = join(projectDir, ".claude", "nunchi.json");
+  let raw = {};
+  if (existsSync(p)) {
+    try {
+      raw = JSON.parse(readFileSync(p, "utf8").trim());
+    } catch {
+      raw = null;
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+      throw new Error(`${p}\uC744(\uB97C) \uD574\uC11D\uD560 \uC218 \uC5C6\uC5B4 \uC800\uC7A5\uD558\uC9C0 \uC54A\uC558\uB2E4 \u2014 \uD30C\uC77C\uC744 \uC9C1\uC811 \uACE0\uCE5C \uB4A4 \uB2E4\uC2DC \uC2DC\uB3C4`);
+  }
+  const cfg = raw;
+  if (value === undefined)
+    delete cfg[key];
+  else
+    cfg[key] = value;
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, JSON.stringify(cfg, null, 2) + `
+`);
 }
 function normalizePriority(v) {
   if (v === "nunchi" || v === "ponytail")
@@ -149,17 +177,27 @@ function formatMemoryEntries(rows) {
   return rows.map((r) => `- (#${r.id}) [${label(r)}\xB7${trust(r)}] ${r.area}: ${r.rule} (\uADFC\uAC70: ${r.evidence})`).join(`
 `);
 }
-var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.15.0", DEFAULTS, DOC_FILENAME = "calibration.md", SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section, trust = (r) => r.section !== "task" ? `\uC2E0\uB8B0\uB3C4${r.confidence}` : r.confidence <= 1 ? "\uBBF8\uAC80\uC99D" : `\uC7AC\uD655\uC778 ${r.confidence - 1}\uD68C`;
+var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.15.0", DEFAULTS, DOC_FILENAME = "calibration.md", isBool = (v) => typeof v === "boolean", EDITABLE_KEYS, SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section, trust = (r) => r.section !== "task" ? `\uC2E0\uB8B0\uB3C4${r.confidence}` : r.confidence <= 1 ? "\uBBF8\uAC80\uC99D" : `\uC7AC\uD655\uC778 ${r.confidence - 1}\uD68C`;
 var init_config = __esm(() => {
   PLUGIN_ROOT = fileURLToPath(new URL(BUNDLED ? "../../" : "../", import.meta.url));
   DEFAULTS = {
     "check-agent-calls": 4,
+    "check-on-commit": true,
+    "check-output": false,
     "topic-recommend": true,
     "auto-start": true,
     path: ".claude/nunchi",
     port: null,
     "external-address": null,
     "policy-priority": null
+  };
+  EDITABLE_KEYS = {
+    "auto-start": isBool,
+    "check-agent-calls": (v) => Number.isInteger(v) && v >= 0,
+    "check-on-commit": isBool,
+    "check-output": isBool,
+    "topic-recommend": isBool,
+    "policy-priority": (v) => v === "nunchi" || v === "ponytail"
   };
   SECTION_LABEL = {
     prevent: "\uC7AC\uBC1C \uBC29\uC9C0",
@@ -171,13 +209,14 @@ var init_config = __esm(() => {
 
 // hooks/stop-check.ts
 init_config();
-import { closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync as readFileSync2, readSync, rmSync, statSync, writeFileSync } from "fs";
+import { closeSync, fstatSync, mkdirSync as mkdirSync2, openSync, readdirSync, readFileSync as readFileSync2, readSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "fs";
 import { join as join2 } from "path";
 import { tmpdir } from "os";
 var projectDir = hookProjectDir();
 var CHECK_EVERY = Math.max(2, parseInt(process.env.NUNCHI_CHECK_EVERY || "10", 10) || 10);
 var EDIT_THRESHOLD = 10;
-var AGENT_CALLS = loadConfig(projectDir)["check-agent-calls"];
+var cfg = loadConfig(projectDir);
+var AGENT_CALLS = cfg["check-agent-calls"];
 var AGENT_EDITS = AGENT_CALLS ? EDIT_THRESHOLD / AGENT_CALLS : 0;
 var STATE_TTL_MS = 7 * 86400000;
 var input = await readStdinJson();
@@ -191,8 +230,8 @@ try {
 } catch {}
 var save = () => {
   try {
-    mkdirSync(stateDir, { recursive: true });
-    writeFileSync(statePath, JSON.stringify(state));
+    mkdirSync2(stateDir, { recursive: true });
+    writeFileSync2(statePath, JSON.stringify(state));
   } catch {}
 };
 if (input.stop_hook_active) {
@@ -278,13 +317,14 @@ try {
   state.offset = readNew(String(input.transcript_path), state.offset);
 } catch {}
 state.count += 1;
-var work = state.commit || state.edits + state.agents * AGENT_EDITS >= EDIT_THRESHOLD;
+var commit = cfg["check-on-commit"] && state.commit;
+var work = commit || state.edits + state.agents * AGENT_EDITS >= EDIT_THRESHOLD;
 var pending = Object.keys(state.injected).filter((id) => !state.updated.includes(+id));
 var periodic = state.count >= CHECK_EVERY;
 var block = work && (!state.taskRec || pending.length > 0) || periodic && !state.taskRec && !state.calRec;
 var reason = "";
 if (block) {
-  const trigger = state.commit ? "\uCEE4\uBC0B\xB7\uD478\uC2DC \uB4A4" : work ? `\uD3B8\uC9D1 ${state.edits}\uD68C` + (state.agents ? `\xB7\uC11C\uBE0C\uC5D0\uC774\uC804\uD2B8 ${state.agents}\uD68C` : "") : `${CHECK_EVERY}\uD134`;
+  const trigger = commit ? "\uCEE4\uBC0B\xB7\uD478\uC2DC \uB4A4" : work ? `\uD3B8\uC9D1 ${state.edits}\uD68C` + (state.agents ? `\xB7\uC11C\uBE0C\uC5D0\uC774\uC804\uD2B8 ${state.agents}\uD68C` : "") : `${CHECK_EVERY}\uD134`;
   const ask = [];
   if (!state.calRec)
     ask.push(`(A) \uC774\uBC88 \uAD6C\uAC04\uC5D0 \uC5D0\uC774\uC804\uD2B8\uC758 \uD310\uB2E8\uC774 \uC2E4\uC81C \uACB0\uACFC\uC640 \uC5B4\uAE0B\uB09C \uACBD\uC6B0\uAC00 \uC788\uC5C8\uB294\uAC00? (1) \uACFC\uC789 \uB300\uC751 (2) \uACFC\uC18C \uB300\uC751 (3) \uD658\uACBD \uD2B9\uC774\uC0AC\uD56D (4) \uD310\uB2E8\uBCF4\uB2E4 \uACB0\uACFC\uAC00 \uC88B\uC558\uB358 \uC811\uADFC\xB7\uC0AC\uC6A9\uC790\uAC00 \uC88B\uB2E4\uACE0 \uD55C \uBC29\uC2DD(\u2192 \uAD8C\uC7A5\xB7method) \u2014 ` + `\uC788\uC5C8\uB2E4\uBA74 nunchi_record(\uC2E0\uADDC) \uB610\uB294 nunchi_update(action: confirm \uC7AC\uD655\uC778 / '\uAD8C\uC7A5(\uAC15\uB3C4)'\uC744 \uB530\uB974\uB2E4 \uC0AC\uACE0 \u2192 reverse, '\uAD8C\uC7A5(\uBC29\uBC95)'\uC774 \uD2C0\uB838\uC73C\uBA74 edit\xB7remove).`);
@@ -294,7 +334,8 @@ if (block) {
     ask.push(`(C) \uAC80\uC99D\uB418\uC9C0\uB294 \uC54A\uC558\uC9C0\uB9CC \uACFC\uC789/\uACFC\uC18C\uAC00 \uC758\uC2EC\uB41C \uC21C\uAC04\uC774 \uC788\uC5C8\uB294\uAC00? \u2014 ` + `\uC788\uB2E4\uBA74 nunchi_record(section: observe)\uB85C \uAD00\uCC30\uB9CC \uB0A8\uAE38 \uAC83 (\uC790\uB3D9 \uBD88\uB7EC\uC624\uAE30 \uC81C\uC678 \u2014 \uBD80\uB2F4 \uC5C6\uC74C, \uBC18\uBCF5\uB418\uBA74 promote\uB85C \uC2B9\uACA9).`);
   if (pending.length)
     ask.push(`(D) \uC774\uBC88 \uAD6C\uAC04\uC5D0 \uC790\uB3D9 \uC8FC\uC785\uB41C \uD56D\uBAA9: ${pending.map((id) => `#${id}(${state.injected[id]})`).join(", ")} \u2014 ` + `\uC2E4\uC81C\uB85C \uC801\uC6A9\uD55C \uD56D\uBAA9\uB9CC: \uADF8\uB300\uB85C \uC720\uD6A8\uD588\uC73C\uBA74 nunchi_update(confirm), \uC5B4\uAE0B\uB0AC\uC73C\uBA74 edit(\uBC29\uBC95) \uB610\uB294 reverse(\uAD8C\uC7A5 \uAC15\uB3C4). \uC801\uC6A9\uD558\uC9C0 \uC54A\uC740 \uD56D\uBAA9\uC740 \uD310\uB2E8\uD558\uC9C0 \uB9D0 \uAC83.`);
-  reason = `[nunchi] \uC810\uAC80(${trigger}): ${ask.join(" ")} \uD574\uB2F9\uD558\uB294 \uAC83\uC774 \uC5C6\uC73C\uBA74 "\uBCF4\uC815\xB7\uC791\uC5C5 \uD2B9\uC774\uC0AC\uD56D \uC5C6\uC74C" \uD55C \uC904\uB9CC \uB2F5\uD558\uACE0 \uC885\uB8CC\uD560 \uAC83.`;
+  const end = cfg["check-output"] ? `\uD574\uB2F9\uD558\uB294 \uAC83\uC774 \uC5C6\uC73C\uBA74 "\uBCF4\uC815\xB7\uC791\uC5C5 \uD2B9\uC774\uC0AC\uD56D \uC5C6\uC74C" \uD55C \uC904\uB9CC \uB2F5\uD558\uACE0 \uC885\uB8CC\uD560 \uAC83.` : `\uC810\uAC80 \uACB0\uACFC\uB294 \uAE00\uB85C \uB2F5\uD558\uC9C0 \uC54A\uB294\uB2E4 \u2014 \uD574\uB2F9\uD558\uB294 \uAC83\uC774 \uC788\uC73C\uBA74 \uAE30\uB85D\xB7\uAC31\uC2E0 \uB3C4\uAD6C\uB9CC \uD638\uCD9C\uD558\uACE0, \uC5C6\uC73C\uBA74 \uC544\uBB34\uAC83\uB3C4 \uC4F0\uC9C0 \uC54A\uACE0 \uC885\uB8CC\uD560 \uAC83.`;
+  reason = `[nunchi] \uC810\uAC80(${trigger}): ${ask.join(" ")} ${end}`;
 }
 if (block || periodic || state.taskRec && !pending.length)
   state = { ...state, ...interval() };

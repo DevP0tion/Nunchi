@@ -3,7 +3,8 @@
 // server.ts의 import.meta.main 블록이 함께 들어가고, 번들에서는 그 조건이 참이 되어
 // 훅·MCP 프로세스 안에서 memory server가 기동된다 (stdout 오염, EADDRINUSE 시 exit).
 // 그래서 이 파일은 socket.io·sqlite 없이 node 내장 모듈과 config만 쓴다.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { loadConfig, resolveDocDir } from "../hooks/config.ts";
 import { DEFAULT_PROVIDER } from "./provider/index.ts";
@@ -34,6 +35,9 @@ export interface MemoryConfig {
   /** 키워드 보강에 쓸 CLI 공급자 — provider/index.ts의 PROVIDERS 키
    *  ("claude" | "codex" | "gemini"). 기본 "claude" */
   modelProvider: string;
+  /** 대시보드 Settings 탭의 보안 키 해시("scrypt$salt$hash"). 있으면 설정 읽기·쓰기에 키가 필요하다.
+   *  기동 때 고정하지 않고 요청마다 파일에서 다시 읽는다 — 키를 잊으면 이 키를 지우면 바로 풀린다 */
+  settingsKey?: string | null;
 }
 
 export const MEMORY_CONFIG_DEFAULTS: MemoryConfig = {
@@ -65,6 +69,50 @@ export function loadMemoryConfig(configPath: string): MemoryConfig {
   } catch {
     return { ...MEMORY_CONFIG_DEFAULTS };
   }
+}
+
+// ── Settings 탭 보안 키 — 파일에는 해시만 둔다 ──
+export function hashSecret(secret: string): string {
+  const salt = randomBytes(16);
+  return `scrypt$${salt.toString("hex")}$${scryptSync(secret, salt, 32).toString("hex")}`;
+}
+
+export function verifySecret(secret: unknown, stored: string): boolean {
+  const [alg, salt, hash] = stored.split("$");
+  if (alg !== "scrypt" || !salt || !hash || typeof secret !== "string") return false;
+  const want = Buffer.from(hash, "hex");
+  if (!want.length) return false;
+  return timingSafeEqual(scryptSync(secret, Buffer.from(salt, "hex"), want.length), want);
+}
+
+/** 지금 파일의 보안 키 해시. 파일이 없으면 null(잠금 없음).
+ *  파일이 손상돼 읽을 수 없으면 잠근 채로 둔다 — 어떤 키로도 열리지 않는 값을 돌려준다 */
+export function readSettingsKey(configPath: string): string | null {
+  if (!existsSync(configPath)) return null;
+  try {
+    const v = JSON.parse(readFileSync(configPath, "utf8").trim())?.settingsKey;
+    return typeof v === "string" && v ? v : null;
+  } catch {
+    return "unreadable";
+  }
+}
+
+/** 보안 키를 설정(해시로 저장)하거나 해제(null)한다. 다른 키는 그대로 두고, 손상된 파일은 덮어쓰지 않는다 */
+export function writeSettingsKey(configPath: string, next: string | null): void {
+  let raw: unknown = {};
+  if (existsSync(configPath)) {
+    try {
+      raw = JSON.parse(readFileSync(configPath, "utf8").trim());
+    } catch {
+      raw = null;
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+      throw new Error(`${configPath}을(를) 해석할 수 없어 저장하지 않았다 — 파일을 직접 고친 뒤 다시 시도`);
+  }
+  const cfg = raw as Record<string, unknown>;
+  if (next === null) delete cfg.settingsKey;
+  else cfg.settingsKey = hashSecret(next);
+  writeFileSync(configPath, JSON.stringify(cfg, null, 2) + "\n");
 }
 
 /** 클라이언트용: 접속 정보(포트·토큰) 조회 (파일 생성 없음) */

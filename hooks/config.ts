@@ -1,8 +1,8 @@
 // nunchi config loader (Bun/TypeScript)
 // 우선순위: 프로젝트 .claude/nunchi.json > plugin userConfig(CLAUDE_PLUGIN_OPTION_*) > DEFAULTS
 // userConfig는 plugin.json에 선언되고 Claude Code가 환경 변수로 주입한다.
-import { readFileSync, existsSync } from "node:fs";
-import { join, isAbsolute } from "node:path";
+import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join, isAbsolute, dirname } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 
@@ -42,12 +42,18 @@ export interface NunchiConfig {
   "policy-priority": "nunchi" | "ponytail" | null;
   /** 종료 점검: 서브에이전트에 작업을 이만큼 맡기면 편집 10회와 같게 보고 점검한다. 0 = 서브에이전트 호출을 작업으로 보지 않는다 */
   "check-agent-calls": number;
+  /** 종료 점검: 커밋·푸시를 작업 신호로 본다. false면 커밋·푸시만으로는 점검하지 않는다 (편집 횟수·턴 수 기준은 그대로) */
+  "check-on-commit": boolean;
+  /** 종료 점검: true면 점검 결과를 글로 답하게 한다. 기본(false)은 기록·갱신 도구만 호출하고 글은 쓰지 말라고 지시한다 */
+  "check-output": boolean;
   /** 세션의 첫 작업 요청에 맞는 주제를 권장하고 사용자에게 묻는다. false면 서버가 후보를 계산하지 않는다 */
   "topic-recommend": boolean;
 }
 
 export const DEFAULTS: NunchiConfig = {
   "check-agent-calls": 4,
+  "check-on-commit": true,
+  "check-output": false,
   "topic-recommend": true,
   "auto-start": true,
   path: ".claude/nunchi",
@@ -110,7 +116,7 @@ function readJson(p: string): Partial<NunchiConfig> {
 }
 
 /** plugin.json userConfig → CLAUDE_PLUGIN_OPTION_<KEY_대문자> 환경 변수 */
-function envConfig(): Partial<NunchiConfig> {
+export function envConfig(): Partial<NunchiConfig> {
   const cfg: Partial<NunchiConfig> = {};
   const autoStart = process.env.CLAUDE_PLUGIN_OPTION_AUTO_START;
   if (autoStart !== undefined) cfg["auto-start"] = autoStart !== "false";
@@ -146,8 +152,46 @@ export function loadConfig(projectDir: string): NunchiConfig {
       Number.isInteger(merged["check-agent-calls"]) && (merged["check-agent-calls"] as number) >= 0
         ? (merged["check-agent-calls"] as number)
         : DEFAULTS["check-agent-calls"],
+    "check-on-commit": merged["check-on-commit"] !== false, // 명시적 false만 꺼짐
+    "check-output": merged["check-output"] === true, // 명시적 true만 켜짐
     "topic-recommend": merged["topic-recommend"] !== false, // 명시적 false만 꺼짐
   };
+}
+
+/** 대시보드 설정 화면에서 바꿀 수 있는 키와 값 검사. path·port·external-address는 실행 중인 서버가
+ *  기동 때 고정하므로 여기서 바꾸면 훅과 서버가 서로 다른 폴더·포트를 보게 된다 — 목록에서 뺀다 */
+const isBool = (v: unknown) => typeof v === "boolean";
+export const EDITABLE_KEYS: Record<string, (v: unknown) => boolean> = {
+  "auto-start": isBool,
+  "check-agent-calls": (v) => Number.isInteger(v) && (v as number) >= 0,
+  "check-on-commit": isBool,
+  "check-output": isBool,
+  "topic-recommend": isBool,
+  "policy-priority": (v) => v === "nunchi" || v === "ponytail",
+};
+
+/** 프로젝트 .claude/nunchi.json의 키 하나를 쓰거나(value) 지운다(undefined — 플러그인 설정·기본값으로 돌아간다).
+ *  다른 키는 그대로 둔다. 파일이 있는데 해석되지 않으면 덮어쓰지 않고 거부한다 */
+export function patchProjectConfig(projectDir: string, key: string, value: unknown): void {
+  const check = EDITABLE_KEYS[key];
+  if (!check) throw new Error(`바꿀 수 없는 설정: ${key}`);
+  if (value !== undefined && !check(value)) throw new Error(`잘못된 값: ${key} = ${JSON.stringify(value)}`);
+  const p = join(projectDir, ".claude", "nunchi.json");
+  let raw: unknown = {};
+  if (existsSync(p)) {
+    try {
+      raw = JSON.parse(readFileSync(p, "utf8").trim());
+    } catch {
+      raw = null;
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+      throw new Error(`${p}을(를) 해석할 수 없어 저장하지 않았다 — 파일을 직접 고친 뒤 다시 시도`);
+  }
+  const cfg = raw as Record<string, unknown>;
+  if (value === undefined) delete cfg[key];
+  else cfg[key] = value;
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
 }
 
 /** policy-priority 값 정규화 — 구버전 값 "calibration"은 "nunchi"로 읽는다 */

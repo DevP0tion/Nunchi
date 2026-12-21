@@ -4,6 +4,8 @@
 //  (a) 작업 신호(커밋·푸시 또는 편집 EDIT_THRESHOLD회)가 있는데 작업 기록이 없다
 //  (b) 작업 신호가 있는데, 자동 주입된 보정 항목 중 갱신(confirm·edit·reverse)이 없는 것이 있다
 //  (c) CHECK_EVERY턴 동안 기록이 하나도 없다
+// .claude/nunchi.json: check-on-commit=false면 커밋·푸시를 작업 신호에서 빼고, check-output=true가 아니면(기본) 결과를 글로 답하지 말라고 지시한다.
+// 훅은 모델의 답을 숨길 수 없다(suppressOutput은 효과 없음) — check-output은 문구의 지시만 바꾼다.
 // 턴 수만 세던 때는 대부분의 세션(사용자 메시지 1~5회)에서 점검이 뜨지 않았다.
 // - stop_hook_active 가드로 무한 루프 방지
 // - 문구에는 해당하는 질문만 넣는다 (이미 기록한 종류는 다시 묻지 않는다)
@@ -22,7 +24,8 @@ const CHECK_EVERY = Math.max(
 const EDIT_THRESHOLD = 10;
 // 서브에이전트에 이만큼 맡기면 편집 10회와 같게 본다 (.claude/nunchi.json의 check-agent-calls, 기본 4, 0이면 보지 않는다).
 // 맡길 때마다 점검하면 계획을 나눠 맡기는 세션에서 몇 분마다 뜬다 (과거 기록 재생: 23회 → 45회, 기본값으로 27회)
-const AGENT_CALLS = loadConfig(projectDir)["check-agent-calls"];
+const cfg = loadConfig(projectDir);
+const AGENT_CALLS = cfg["check-agent-calls"];
 const AGENT_EDITS = AGENT_CALLS ? EDIT_THRESHOLD / AGENT_CALLS : 0;
 const STATE_TTL_MS = 7 * 86400_000;
 
@@ -161,14 +164,15 @@ try {
 
 state.count += 1;
 
-const work = state.commit || state.edits + state.agents * AGENT_EDITS >= EDIT_THRESHOLD;
+const commit = cfg["check-on-commit"] && state.commit;
+const work = commit || state.edits + state.agents * AGENT_EDITS >= EDIT_THRESHOLD;
 const pending = Object.keys(state.injected).filter((id) => !state.updated.includes(+id));
 const periodic = state.count >= CHECK_EVERY;
 const block = (work && (!state.taskRec || pending.length > 0)) || (periodic && !state.taskRec && !state.calRec);
 
 let reason = "";
 if (block) {
-  const trigger = state.commit ? "커밋·푸시 뒤" : work ? `편집 ${state.edits}회` + (state.agents ? `·서브에이전트 ${state.agents}회` : "") : `${CHECK_EVERY}턴`;
+  const trigger = commit ? "커밋·푸시 뒤" : work ? `편집 ${state.edits}회` + (state.agents ? `·서브에이전트 ${state.agents}회` : "") : `${CHECK_EVERY}턴`;
   const ask: string[] = [];
   if (!state.calRec)
     ask.push(
@@ -190,7 +194,10 @@ if (block) {
       `(D) 이번 구간에 자동 주입된 항목: ${pending.map((id) => `#${id}(${state.injected[id]})`).join(", ")} — ` +
         `실제로 적용한 항목만: 그대로 유효했으면 nunchi_update(confirm), 어긋났으면 edit(방법) 또는 reverse(권장 강도). 적용하지 않은 항목은 판단하지 말 것.`
     );
-  reason = `[nunchi] 점검(${trigger}): ${ask.join(" ")} 해당하는 것이 없으면 "보정·작업 특이사항 없음" 한 줄만 답하고 종료할 것.`;
+  const end = cfg["check-output"]
+    ? `해당하는 것이 없으면 "보정·작업 특이사항 없음" 한 줄만 답하고 종료할 것.`
+    : `점검 결과는 글로 답하지 않는다 — 해당하는 것이 있으면 기록·갱신 도구만 호출하고, 없으면 아무것도 쓰지 않고 종료할 것.`;
+  reason = `[nunchi] 점검(${trigger}): ${ask.join(" ")} ${end}`;
 }
 
 // 구간을 닫는다: 점검이 떴거나, 턴 수가 찼거나, 작업 기록이 남았고 물을 주입 항목도 없다

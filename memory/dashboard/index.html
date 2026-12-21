@@ -26,6 +26,7 @@
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2h8A1.5 1.5 0 0 1 20.5 9v8.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></symbol>
     <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6v.01M15 6v.01M9 12v.01M15 12v.01M9 18v.01M15 18v.01" stroke-width="2.6"/></symbol>
     <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V13M12 16.2v.3"/></symbol>
   </svg>
 
@@ -44,6 +45,7 @@
   <div class="nav" role="tablist" aria-label="화면">
     <button role="tab" id="tabbtn-memory" aria-controls="tab-memory" aria-selected="true"><svg class="ic" aria-hidden="true"><use href="#i-memory"/></svg><span>Memory</span></button>
     <button role="tab" id="tabbtn-workspace" aria-controls="tab-workspace" aria-selected="false" tabindex="-1"><svg class="ic" aria-hidden="true"><use href="#i-board"/></svg><span>WorkSpace</span></button>
+    <button role="tab" id="tabbtn-settings" aria-controls="tab-settings" aria-selected="false" tabindex="-1"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
   </div>
 
   <main>
@@ -204,6 +206,54 @@
         </div>
       </div>
     </section>
+  </section>
+
+  <!-- Settings — 동작 설정 카드는 스크립트의 SETTINGS가 그린다. 연결·저장 위치는 실행 중인 서버가 기동 때 고정하므로 읽기 전용 -->
+  <section id="tab-settings" role="tabpanel" aria-labelledby="tabbtn-settings" hidden>
+    <div class="page-head">
+      <h1 class="page-title">Settings</h1>
+    </div>
+    <!-- 보안 키 잠금 — cfg:get이 locked를 돌려주면 이 폼만 보이고 설정 본문은 숨긴다 -->
+    <form id="st-lock" class="card st-card" hidden>
+      <h2 class="lbl">보안 키가 필요합니다</h2>
+      <p class="muted st-note">이 프로젝트의 설정은 보안 키로 잠겨 있습니다. 키를 잊었다면 memory-config.json에서 settingsKey를 지우세요.</p>
+      <div class="dt-inline st-key-row">
+        <input id="st-lock-input" type="password" required autocomplete="current-password" aria-label="보안 키" aria-describedby="st-lock-error">
+        <button type="submit" class="primary">열기</button>
+      </div>
+      <p id="st-lock-error" class="form-error" role="alert" hidden></p>
+    </form>
+    <div id="st-body" hidden>
+    <p class="ws-hint">이 프로젝트의 <span class="path">.claude/nunchi.json</span>에 바로 저장합니다. 종료 점검·주제 권장은 다음 훅 실행부터, 자동 시작·우선 정책은 다음 세션부터 반영됩니다.</p>
+    <p id="st-error" class="form-error" role="alert" hidden></p>
+    <div id="st-groups"></div>
+    <section class="card st-card">
+      <h2 class="lbl">연결·저장 (읽기 전용)</h2>
+      <p class="muted st-note">실행 중인 서버가 기동 때 정한 값입니다. 바꾸려면 nunchi.json을 직접 고친 뒤 memory server를 다시 시작하세요.</p>
+      <ul class="st-list">
+        <li class="st-row st-ro"><div class="st-text"><span class="st-name">데이터 폴더</span></div><div class="st-ctl"><span class="path" id="st-ro-dir"></span></div></li>
+        <li class="st-row st-ro"><div class="st-text"><span class="st-name">포트</span></div><div class="st-ctl"><span class="path" id="st-ro-port"></span></div></li>
+        <li class="st-row st-ro"><div class="st-text"><span class="st-name">외부 memory server 주소</span></div><div class="st-ctl"><span class="path" id="st-ro-ext"></span></div></li>
+      </ul>
+    </section>
+    <section class="card st-card">
+      <h2 class="lbl">memory server — memory-config.json (읽기 전용)</h2>
+      <p class="muted st-note">memory server가 시작할 때 읽은 값입니다. 바꾸려면 아래 설정 파일을 고친 뒤 memory server를 다시 시작하세요. 접속 토큰은 값을 표시하지 않습니다.</p>
+      <ul id="st-mem" class="st-list"></ul>
+    </section>
+    <!-- 보안 키 설정·변경·해제 — memory-config.json에는 해시만 저장. 이 브라우저 탭은 sessionStorage에 키를 기억한다 -->
+    <form id="st-key-form" class="card st-card">
+      <h2 class="lbl">보안 키</h2>
+      <p id="st-key-state" class="muted st-note"></p>
+      <div class="dt-inline st-key-row">
+        <input id="st-key-new" type="password" required minlength="4" maxlength="256" autocomplete="new-password" aria-label="새 보안 키" placeholder="새 보안 키 (4자 이상)" aria-describedby="st-key-error">
+        <input id="st-key-confirm" type="password" required autocomplete="new-password" aria-label="새 보안 키 한 번 더" placeholder="한 번 더">
+        <button type="submit" id="st-key-submit" class="primary">설정</button>
+        <button type="button" id="st-key-remove" hidden>해제</button>
+      </div>
+      <p id="st-key-error" class="form-error" role="alert" hidden></p>
+    </form>
+    </div>
   </section>
   </main>
 
@@ -649,6 +699,8 @@
       }
       if (focus) btn.focus();
       try { localStorage.setItem("nunchi.tab", btn.id.slice(7)); } catch {}
+      // nunchi.json을 파일에서 직접 고쳤을 수 있으니 열 때마다 다시 읽는다 (접속 전이면 connect가 읽는다)
+      if (btn.id === "tabbtn-settings" && socket.connected) loadSettings();
     }
     tabs.forEach((t) => (t.onclick = () => setTab(t)));
     document.querySelector('[role="tablist"]').addEventListener("keydown", (e) => {
@@ -1224,6 +1276,148 @@
     });
 
     socket.on("connect", loadBoard);
+
+    // ── Settings: 프로젝트 .claude/nunchi.json — 바꾸는 즉시 저장 (cfg:set). 서버가 키·값을 검사한다 ──
+    const SETTINGS = [
+      { group: "종료 점검", items: [
+        { key: "check-on-commit", type: "bool", label: "커밋·푸시 뒤 점검", desc: "커밋·푸시를 작업 신호로 봅니다. 끄면 편집 횟수·턴 수 기준으로만 점검합니다." },
+        { key: "check-agent-calls", type: "int", label: "서브에이전트 호출 기준", desc: "서브에이전트에 이 횟수만큼 맡기면 편집 10회와 같게 봅니다. 0이면 세지 않습니다." },
+        { key: "check-output", type: "bool", label: "점검 결과를 글로 답하기", desc: "끄면(기본) 기록·갱신 도구만 호출하고 결과를 글로 쓰지 않게 지시합니다." },
+      ] },
+      { group: "세션", items: [
+        { key: "auto-start", type: "bool", label: "memory server 자동 시작", desc: "세션을 시작할 때 memory server를 띄웁니다. 끄면 다음 세션부터 이 대시보드도 뜨지 않으니, 다시 켜려면 nunchi.json을 직접 고치세요." },
+        { key: "topic-recommend", type: "bool", label: "주제 권장 질문", desc: "세션의 첫 작업 요청에 맞는 주제를 권하고 사용자에게 묻습니다." },
+        { key: "policy-priority", type: "choice", label: "ponytail과 판단이 엇갈릴 때", desc: "ponytail이 켜져 있을 때 작업 강도 판단이 충돌하면 따를 쪽입니다.",
+          options: [["", "미결정 — 첫 충돌 때 묻기"], ["nunchi", "nunchi (보정 DB)"], ["ponytail", "ponytail"]] },
+      ] },
+    ];
+    const SRC_LABEL = { project: "nunchi.json", env: "플러그인 설정", default: "기본값" };
+    const settingCtl = (it) => {
+      const a = `id="st-${it.key}" data-cfg="${it.key}" aria-describedby="st-${it.key}-desc st-${it.key}-src"`;
+      if (it.type === "bool") return `<input type="checkbox" ${a}>`;
+      if (it.type === "int") return `<input type="number" min="0" step="1" inputmode="numeric" ${a}>`;
+      return `<select ${a}>${it.options.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select>`;
+    };
+    $("st-groups").innerHTML = SETTINGS.map((g) => `<section class="card st-card"><h2 class="lbl">${g.group}</h2><ul class="st-list">${g.items.map((it) => `
+      <li class="st-row">
+        <div class="st-text"><label for="st-${it.key}">${it.label}</label><p class="muted" id="st-${it.key}-desc">${it.desc}</p></div>
+        <div class="st-ctl">${settingCtl(it)}<span class="st-src" id="st-${it.key}-src"></span><button class="link" data-reset="${it.key}" aria-label="${it.label} 되돌리기" title="nunchi.json에서 이 값을 지웁니다 (플러그인 설정·기본값으로)" hidden>되돌리기</button></div>
+      </li>`).join("")}</ul></section>`).join("");
+
+    function renderSettings(r) {
+      for (const el of document.querySelectorAll("[data-cfg]")) {
+        const v = r.config[el.dataset.cfg];
+        if (el.type === "checkbox") el.checked = v;
+        else el.value = v ?? "";
+      }
+      for (const [k, s] of Object.entries(r.source)) {
+        const src = $(`st-${k}-src`);
+        if (src) src.textContent = SRC_LABEL[s] ?? s;
+        const reset = document.querySelector(`[data-reset="${k}"]`);
+        if (reset) reset.hidden = s !== "project";
+      }
+      $("st-ro-dir").textContent = r.running.docDir;
+      $("st-ro-port").textContent = r.running.port;
+      $("st-ro-ext").textContent = r.config["external-address"] ?? "사용 안 함";
+      const m = r.memory;
+      $("st-mem").innerHTML = [
+        ["설정 파일", m.file],
+        ["DB 파일", m.db],
+        // nunchi.json·플러그인 설정에 port가 있으면 이 값은 쓰이지 않는다 (위 "포트"가 실제 값)
+        ["포트", r.config.port != null ? `${m.port} (쓰지 않음 — nunchi.json·플러그인 설정의 port가 우선)` : m.port],
+        ["접속 범위", m.host ? "외부 공개 (0.0.0.0)" : "이 컴퓨터만 (127.0.0.1)"],
+        ["웹 대시보드", m.web ? "켜짐" : "꺼짐"],
+        ["접속 토큰", m.token ? "설정됨" : "없음"],
+        ["키워드 보강 모델", m.model ?? "사용 안 함"],
+        ["키워드 보강 CLI", m.modelProvider],
+        ["Settings 보안 키", r.keySet ? "설정됨" : "없음"],
+      ].map(([k, v]) => `<li class="st-row st-ro"><div class="st-text"><span class="st-name">${k}</span></div><div class="st-ctl"><span class="path">${esc(v)}</span></div></li>`).join("");
+      $("st-key-state").textContent = r.keySet
+        ? "보안 키가 설정되어 있습니다. 이 탭의 설정을 읽고 바꾸려면 키가 필요합니다. Memory·WorkSpace 탭은 잠그지 않습니다."
+        : "보안 키가 없습니다. 이 대시보드에 접속할 수 있으면 누구나 설정을 읽고 바꿀 수 있습니다.";
+      $("st-key-submit").textContent = r.keySet ? "변경" : "설정";
+      $("st-key-remove").hidden = !r.keySet;
+    }
+
+    // ── Settings 보안 키 — 입력한 키는 이 브라우저 탭에만(sessionStorage) 기억하고 cfg:* 요청마다 secret으로 싣는다 ──
+    const SECRET_KEY = "nunchi.settingsKey";
+    let secret = "";
+    try { secret = sessionStorage.getItem(SECRET_KEY) ?? ""; } catch {}
+    function setSecret(s) {
+      secret = s;
+      try { s ? sessionStorage.setItem(SECRET_KEY, s) : sessionStorage.removeItem(SECRET_KEY); } catch {}
+    }
+    const showError = (id, msg) => { $(id).textContent = msg; $(id).hidden = !msg; };
+    const errText = (e) => String(e.message ?? e).replace(/^Error: /, "");
+    /** 잠겨 있으면 키 입력 폼만 보인다 — 기억한 키로 열지 못했으면 그 키는 버린다 */
+    async function loadSettings() {
+      const r = await req("cfg:get", { secret });
+      const locked = !!r.locked;
+      $("st-lock").hidden = !locked;
+      $("st-body").hidden = locked;
+      if (!locked) return renderSettings(r);
+      showError("st-lock-error", secret ? "보안 키가 맞지 않습니다." : "");
+      setSecret("");
+    }
+    $("st-lock").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      setSecret($("st-lock-input").value);
+      $("st-lock-input").value = "";
+      await loadSettings();
+      ($("st-body").hidden ? $("st-lock-input") : $("st-groups").querySelector("[data-cfg]")).focus();
+    });
+    $("st-key-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const next = $("st-key-new").value;
+      if (next !== $("st-key-confirm").value) return showError("st-key-error", "두 칸의 보안 키가 다릅니다.");
+      showError("st-key-error", "");
+      try {
+        const r = await req("cfg:key", { secret, next });
+        setSecret(next);
+        $("st-key-new").value = $("st-key-confirm").value = "";
+        renderSettings(r);
+      } catch (err) {
+        showError("st-key-error", `저장하지 못했습니다: ${errText(err)}`);
+      }
+    });
+    $("st-key-remove").onclick = async () => {
+      if (!(await ask("보안 키를 해제할까요?", "해제하면 이 대시보드에 접속할 수 있는 누구나 설정을 읽고 바꿀 수 있습니다.", "해제"))) return;
+      showError("st-key-error", "");
+      try {
+        renderSettings(await req("cfg:key", { secret, next: null }));
+        setSecret("");
+        $("st-key-new").focus(); // 누른 해제 버튼이 숨겨지므로
+      } catch (err) {
+        showError("st-key-error", `해제하지 못했습니다: ${errText(err)}`);
+      }
+    };
+    /** 실패하면 오류 줄에 이유를 쓰고 화면을 저장된 값으로 되돌린다 (그사이 키가 바뀌었으면 잠금 폼이 뜬다) */
+    async function saveSetting(p) {
+      $("st-error").hidden = true;
+      try {
+        renderSettings(await req("cfg:set", { ...p, secret }));
+      } catch (e) {
+        $("st-error").textContent = `저장하지 못했습니다: ${String(e.message ?? e).replace(/^Error: /, "")}`;
+        $("st-error").hidden = false;
+        await loadSettings();
+      }
+    }
+    $("st-groups").addEventListener("change", (e) => {
+      const el = e.target.closest("[data-cfg]");
+      if (!el) return;
+      const key = el.dataset.cfg;
+      // 빈 숫자 칸은 null로 보내 서버가 거부하게 한다 — "미결정"은 키를 지워 플러그인 설정·기본값으로
+      saveSetting(el.type === "checkbox" ? { key, value: el.checked }
+        : el.type === "number" ? { key, value: el.value === "" ? null : Number(el.value) }
+        : el.value === "" ? { key, reset: true } : { key, value: el.value });
+    });
+    $("st-groups").addEventListener("click", async (e) => {
+      const key = e.target.closest("[data-reset]")?.dataset.reset;
+      if (!key) return;
+      await saveSetting({ key, reset: true });
+      $(`st-${key}`).focus(); // 누른 버튼이 숨겨지므로 포커스를 그 설정의 칸으로 옮긴다
+    });
+    socket.on("connect", loadSettings);
     // 다른 탭·에이전트·mem:* 변경 포함. 첨부 줄은 주제 이름을 보드에서 가져오므로 보드 다음에
     // 주제 필터가 켜져 있으면 태그가 바뀌었을 수 있으니 id를 다시 받아 목록을 다시 거른다
     socket.on("ws:changed", async () => {

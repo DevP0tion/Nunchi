@@ -59,6 +59,17 @@ test(
         bad.once("connect_error", (e) => { bad.close(); resolve(e); });
       });
       expect(String(err)).toContain("unauthorized");
+      // 대시보드 Settings 탭의 cfg:get은 토큰을 설정 여부로만 보낸다 — 값이 응답에 실리지 않는다
+      const ok = ioc(`http://127.0.0.1:${resolveMemoryPort(A)}`, { reconnection: false, auth: { token: "s3cret" } });
+      try {
+        const r = await ok.timeout(5000).emitWithAck("cfg:get");
+        expect(r.ok).toBe(true);
+        expect(r.memory.token).toBe(true);
+        expect(r.memory.file).toEndWith("memory-config.json");
+        expect(JSON.stringify(r)).not.toContain("s3cret");
+      } finally {
+        ok.close();
+      }
     } finally {
       await mem.shutdown();
       await rmProject(A);
@@ -237,6 +248,30 @@ test("대시보드 정적 파일: Memory 탭 주제 필터 (계획 5부)", () =>
   expect(html).toMatch(/function applyFilters[\s\S]*?\(!tagged \|\| tagged\.has\(e\.id\)\)/);
   expect(html).toContain("tagged = new Set(r.members.map((m) => m.id))");
   expect(html).toContain('$("flt-topic").value !== ""'); // filtersActive
+});
+
+test("대시보드 정적 파일: Settings 탭 — 동작 설정만 편집, 연결·저장은 읽기 전용", () => {
+  const dash = (f: string) => readFileSync(join(import.meta.dir, "..", "memory", "dashboard", f), "utf8");
+  const html = dash("index.html");
+  expect(html).toContain('id="tabbtn-settings" aria-controls="tab-settings"');
+  expect(html).toContain('<section id="tab-settings" role="tabpanel" aria-labelledby="tabbtn-settings" hidden>');
+  // 편집 칸은 서버의 EDITABLE_KEYS와 같은 키만 — path·port·external-address는 표시만
+  for (const k of ["check-on-commit", "check-agent-calls", "check-output", "auto-start", "topic-recommend", "policy-priority"])
+    expect(html).toContain(`key: "${k}"`);
+  for (const k of ["path", "port", "external-address"]) expect(html).not.toContain(`key: "${k}"`);
+  for (const id of ["st-error", "st-ro-dir", "st-ro-port", "st-ro-ext", "st-mem"]) expect(html).toContain(`id="${id}"`);
+  // memory-config.json은 표시만 — 토큰은 설정 여부만, 값은 esc()를 거친다
+  expect(html).toContain('["접속 토큰", m.token ? "설정됨" : "없음"]');
+  expect(html).toContain('<span class="path">${esc(v)}</span>');
+  // 보안 키: 잠금 폼·설정 폼, cfg:* 요청마다 secret을 싣고 키는 sessionStorage에만 둔다
+  for (const id of ["st-lock", "st-lock-input", "st-body", "st-key-form", "st-key-new", "st-key-confirm", "st-key-remove"])
+    expect(html).toContain(`id="${id}"`);
+  expect(html).toContain('req("cfg:get", { secret })');
+  expect(html).toContain('req("cfg:set", { ...p, secret })');
+  expect(html).toContain('req("cfg:key", { secret, next })');
+  expect(html).toContain("sessionStorage.setItem(SECRET_KEY, s)");
+  expect(html).not.toContain("localStorage.setItem(SECRET_KEY");
+  expect(dash("style.css")).toContain(".st-row {");
 });
 
 test("대시보드 정적 파일: hidden 전역 규칙·브라우저 기본 알림창 미사용", () => {

@@ -296,6 +296,8 @@ test(
       expect(r1).toContain("커밋·푸시 뒤");
       expect(r1).toContain("(A)");
       expect(r1).toContain("(B) 이번 구간에 완결된 작업");
+      expect(r1).toContain("글로 답하지 않는다"); // 기본값: 결과를 글로 답하지 않는다 (check-output)
+      expect(r1).not.toContain("한 줄만 답하고");
       expect(await stop()).toBe("");
       // 환경 기록만 있고 커밋 → 작업 기록만 묻는다
       stop = session();
@@ -323,6 +325,27 @@ test(
       writeFileSync(join(dir, ".claude", "nunchi.json"), JSON.stringify({ "check-agent-calls": 0 }));
       stop = session();
       expect(await stop(agent.repeat(9))).toBe("");
+      // check-on-commit: false — 커밋·푸시를 작업 신호로 보지 않는다. 편집 기준은 그대로이고 문구도 편집으로 나온다
+      writeFileSync(join(dir, ".claude", "nunchi.json"), JSON.stringify({ "check-on-commit": false }));
+      stop = session();
+      expect(await stop(commit)).toBe("");
+      const rOff = await stop(toolUseLine("Edit").repeat(10));
+      expect(rOff).toContain("편집 10회");
+      expect(rOff).not.toContain("커밋·푸시 뒤");
+      // check-output: true — 점검은 그대로 뜨고, 끝 지시만 "한 줄만 답하고"로 바뀐다 (어느 조건으로 뜬 점검이든)
+      writeFileSync(join(dir, ".claude", "nunchi.json"), JSON.stringify({ "check-output": true }));
+      stop = session();
+      const rOut = await stop(commit);
+      expect(rOut).toContain("커밋·푸시 뒤");
+      expect(rOut).toContain("(B)");
+      expect(rOut).toContain("한 줄만 답하고");
+      expect(rOut).not.toContain("글로 답하지 않는다");
+      stop = session();
+      expect(await stop(toolUseLine("Edit").repeat(10))).toContain("한 줄만 답하고");
+      // 잘못된 값은 기본값으로 읽는다 — check-on-commit은 켜짐, check-output은 꺼짐
+      writeFileSync(join(dir, ".claude", "nunchi.json"), JSON.stringify({ "check-on-commit": "no", "check-output": 1 }));
+      stop = session();
+      expect(await stop(commit)).toContain("글로 답하지 않는다");
       rmSync(join(dir, ".claude"), { recursive: true });
       // 주입된 보정 항목은 지목해서 묻는다 — 작업 기록이 있어도 따로 판정
       stop = session();

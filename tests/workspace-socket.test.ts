@@ -703,3 +703,100 @@ test("ws:topic:rate: 1·-1 외의 delta는 거부", async () => {
     expect((await raw.call("ws:topic:rate", { topicId: t, memoryId: m, delta: -1 })).confidence).toBe(1);
   });
 }, 30000);
+
+test("cfg:get·cfg:set — 바꾼 키만 nunchi.json에 쓰고 다른 키는 보존, 잘못된 키·값·손상 파일은 거부", async () => {
+  await withServer(async ({ A, raw }) => {
+    const file = join(A, ".claude", "nunchi.json");
+    const read = () => JSON.parse(readFileSync(file, "utf8"));
+    const before = await raw.call("cfg:get");
+    expect(before.ok).toBe(true);
+    expect(before.config["check-agent-calls"]).toBe(4);
+    expect(before.source["check-agent-calls"]).toBe("default");
+    expect(before.source.port).toBe("project"); // assignFreePort가 쓴 키
+    expect(before.running.port).toBe(read().port);
+    // memory-config.json 기본값 (initMemory가 만든 파일)
+    expect(before.memory).toMatchObject({ db: "memory.db", host: false, web: false, token: false, model: null, modelProvider: "claude" });
+
+    const set = await raw.call("cfg:set", { key: "check-agent-calls", value: 0 });
+    expect(set.ok).toBe(true);
+    expect(set.config["check-agent-calls"]).toBe(0);
+    expect(set.source["check-agent-calls"]).toBe("project");
+    expect(read()).toEqual({ port: before.running.port, "check-agent-calls": 0 });
+
+    expect((await raw.call("cfg:set", { key: "policy-priority", value: "ponytail" })).config["policy-priority"]).toBe("ponytail");
+    const reset = await raw.call("cfg:set", { key: "policy-priority", reset: true });
+    expect(reset.config["policy-priority"]).toBe(null);
+    expect(Object.hasOwn(read(), "policy-priority")).toBe(false);
+
+    // 실행 중인 서버가 고정한 키, 타입이 틀린 값은 거부 — 파일은 그대로
+    for (const bad of [
+      { key: "port", value: 1 },
+      { key: "path", value: "elsewhere" },
+      { key: "check-agent-calls", value: -1 },
+      { key: "check-agent-calls", value: null },
+      { key: "check-output", value: "true" },
+      { key: "policy-priority", value: "calibration" },
+    ]) {
+      const r = await raw.call("cfg:set", bad);
+      expect(r.ok).toBe(false);
+    }
+    expect(read()).toEqual({ port: before.running.port, "check-agent-calls": 0 });
+
+    // 해석되지 않는 파일은 덮어쓰지 않는다
+    writeFileSync(file, "{ broken");
+    expect((await raw.call("cfg:set", { key: "check-output", value: true })).ok).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe("{ broken");
+  });
+});
+
+test("cfg:key — 보안 키를 설정하면 cfg:get·cfg:set은 맞는 키로만 열리고, 파일에는 해시만 남는다", async () => {
+  await withServer(async ({ A, raw, docDir }) => {
+    const nunchi = join(A, ".claude", "nunchi.json");
+    const memCfg = join(docDir, "memory-config.json");
+    const before = readFileSync(nunchi, "utf8");
+    expect((await raw.call("cfg:get")).keySet).toBe(false);
+
+    // 짧은 키·형식이 틀린 next는 거부
+    expect((await raw.call("cfg:key", { next: "abc" })).ok).toBe(false);
+    expect((await raw.call("cfg:key", {})).ok).toBe(false);
+
+    const set = await raw.call("cfg:key", { next: "open sesame" });
+    expect(set.ok).toBe(true);
+    expect(set.keySet).toBe(true);
+    expect(JSON.stringify(set)).not.toContain("scrypt$"); // 응답에 해시가 실리지 않는다
+    const file =JSON.parse(readFileSync(memCfg, "utf8"));
+    expect(file.settingsKey).toStartWith("scrypt$");
+    expect(readFileSync(memCfg, "utf8")).not.toContain("open sesame");
+    expect(file.db).toBe("memory.db"); // 다른 키 보존
+
+    // 키 없음·틀린 키: 읽기는 locked만, 쓰기는 거부 (파일 그대로)
+    for (const secret of [undefined, "wrong key"]) {
+      const g = await raw.call("cfg:get", { secret });
+      expect(g).toEqual({ ok: true, locked: true });
+      expect((await raw.call("cfg:set", { key: "check-output", value: true, secret })).ok).toBe(false);
+      expect((await raw.call("cfg:key", { next: null, secret })).ok).toBe(false);
+    }
+    expect(readFileSync(nunchi, "utf8")).toBe(before);
+
+    // 맞는 키: 읽기·쓰기·변경
+    const ok = await raw.call("cfg:get", { secret: "open sesame" });
+    expect(ok.config["check-output"]).toBe(false);
+    expect((await raw.call("cfg:set", { key: "check-output", value: true, secret: "open sesame" })).ok).toBe(true);
+    expect((await raw.call("cfg:key", { next: "second key", secret: "open sesame" })).ok).toBe(true);
+    expect((await raw.call("cfg:get", { secret: "open sesame" })).locked).toBe(true);
+    expect((await raw.call("cfg:get", { secret: "second key" })).locked).toBeUndefined();
+
+    // 해제는 지금 키로 — 그 뒤엔 키 없이 열린다
+    const off = await raw.call("cfg:key", { next: null, secret: "second key" });
+    expect(off.keySet).toBe(false);
+    expect(Object.hasOwn(JSON.parse(readFileSync(memCfg, "utf8")), "settingsKey")).toBe(false);
+    expect((await raw.call("cfg:get")).locked).toBeUndefined();
+
+    // 키를 잊었을 때: 파일에서 settingsKey를 지우면 재시작 없이 풀린다. 손상된 파일은 잠근 채로 둔다
+    await raw.call("cfg:key", { next: "forgotten" });
+    writeFileSync(memCfg, JSON.stringify({ ...file, settingsKey: undefined }));
+    expect((await raw.call("cfg:get")).locked).toBeUndefined();
+    writeFileSync(memCfg, "{ broken");
+    expect((await raw.call("cfg:get")).locked).toBe(true);
+  });
+});

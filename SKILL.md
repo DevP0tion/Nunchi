@@ -71,7 +71,7 @@ description: 작업 강도 보정 규약. 프로젝트별 보정 DB(memory.db me
 1. 판단 어긋남 인지 시점에 현재 작업 단락을 먼저 마무리한다 (작업 흐름을 끊지 않는다).
 2. 단락이 끝나면 즉시 기록한다: 신규는 `nunchi_record`, 기존 항목 재확인은 `nunchi_update(action: confirm)`.
 3. 기록 사실을 사용자에게 한 줄로 알린다: `[nunchi] 기록: {규칙 요약}`
-4. Stop hook의 `[nunchi] 점검` 메시지를 받으면: 묻는 항목만 점검하고, 있으면 기록, 없으면 "보정·작업 특이사항 없음" 한 줄로 종료한다. 점검은 커밋·푸시 또는 편집 10회 뒤(서브에이전트에 작업을 4번 맡긴 것도 편집 10회와 같게 본다 — `check-agent-calls`) 작업 기록이 없을 때, 자동 주입된 보정 항목에 갱신이 없을 때, 10턴 동안 기록이 없을 때 뜬다. 주입 항목 질문 (D)는 **실제로 적용한 항목만** confirm·edit·reverse하고, 적용하지 않은 항목은 판단하지 않는다.
+4. Stop hook의 `[nunchi] 점검` 메시지를 받으면: 묻는 항목만 점검하고, 있으면 기록·갱신 도구만 호출하며 결과를 글로 답하지 않는다 — 없으면 아무것도 쓰지 않고 종료한다. 메시지가 한 줄로 답하라고 하면(`check-output: true`) 있으면 기록하고, 없으면 "보정·작업 특이사항 없음" 한 줄로 종료한다. 점검은 커밋·푸시(`check-on-commit: false`면 제외) 또는 편집 10회 뒤(서브에이전트에 작업을 4번 맡긴 것도 편집 10회와 같게 본다 — `check-agent-calls`) 작업 기록이 없을 때, 자동 주입된 보정 항목에 갱신이 없을 때, 10턴 동안 기록이 없을 때 뜬다. 주입 항목 질문 (D)는 **실제로 적용한 항목만** confirm·edit·reverse하고, 적용하지 않은 항목은 판단하지 않는다.
 
 ## 작업 기록 (task) — 완결 작업 플레이북
 
@@ -135,7 +135,7 @@ description: 작업 강도 보정 규약. 프로젝트별 보정 DB(memory.db me
 
 ## 설정 (config)
 
-우선순위: 프로젝트 `.claude/nunchi.json` > plugin userConfig(환경 변수 `CLAUDE_PLUGIN_OPTION_*`) > 내장 기본값. userConfig는 `.claude-plugin/plugin.json`에 선언되며 Claude Code plugin 설정 UI에서 값을 지정한다. 변경은 plugin 재로드 없이 다음 hook 실행부터 반영된다.
+우선순위: 프로젝트 `.claude/nunchi.json` > plugin userConfig(환경 변수 `CLAUDE_PLUGIN_OPTION_*`) > 내장 기본값. userConfig는 `.claude-plugin/plugin.json`에 선언되며 Claude Code plugin 설정 UI에서 값을 지정한다. 변경은 plugin 재로드 없이 다음 hook 실행부터 반영된다. 대시보드 Settings 탭은 `auto-start`·`policy-priority`·`check-*`·`topic-recommend`를 이 프로젝트의 `nunchi.json`에 바로 쓰고(되돌리기 = 키 삭제), `path`·`port`·`external-address`와 memory-config.json 값(접속 토큰은 설정 여부만)은 실행 중인 서버 값을 표시만 한다. 탭에서 보안 키를 정하면 memory-config.json의 `settingsKey`에 해시로 저장되고, 그 뒤로 이 탭의 설정 읽기·쓰기는 키를 입력해야 열린다(Memory·WorkSpace 탭과 MCP는 잠그지 않는다). 키를 잊으면 `settingsKey`를 지우면 재시작 없이 풀린다.
 
 | userConfig 키 | 환경 변수 | nunchi.json 키 | 기본값 | 설명 |
 |---|---|---|---|---|
@@ -145,6 +145,8 @@ description: 작업 강도 보정 규약. 프로젝트별 보정 DB(memory.db me
 | `external_address` | `CLAUDE_PLUGIN_OPTION_EXTERNAL_ADDRESS` | `external-address` | `null` | 설정 시 로컬 서버 대신 이 주소의 외부 memory server에 연결. 로컬 자동 스폰 생략 |
 | `policy_priority` | `CLAUDE_PLUGIN_OPTION_POLICY_PRIORITY` | `policy-priority` | `null` | ponytail 활성 시 보정 DB와 충돌하면 우선할 쪽 (`nunchi` \| `ponytail`). 미결정(null)이면 첫 충돌 시 사용자에게 질문 |
 | — | — | `check-agent-calls` | `4` | 종료 점검: 서브에이전트에 작업을 이 횟수만큼 맡기면 편집 10회와 같게 보고 점검한다 (조사 전용 Explore·Plan 등은 제외). `0`이면 서브에이전트 호출을 작업으로 보지 않는다. 프로젝트 `nunchi.json`에서만 설정 |
+| — | — | `check-on-commit` | `true` | 종료 점검: 커밋·푸시를 작업 신호로 본다. `false`면 커밋·푸시만으로는 점검하지 않는다 — 편집 10회·10턴 기준은 그대로다. 프로젝트 `nunchi.json`에서만 설정 |
+| — | — | `check-output` | `false` | 종료 점검: 기본은 점검하되 기록·갱신 도구만 호출하고 결과를 글로 답하지 말라고 지시한다 (어느 조건으로 뜬 점검이든). `true`면 결과를 글로 답하게 한다(해당 없으면 한 줄). 훅이 답을 숨기는 것이 아니라 지시를 바꾸는 것이라 훅의 점검 문구 자체는 화면에 남는다. 프로젝트 `nunchi.json`에서만 설정 |
 
 ## 고정 강도 정책(ponytail) 공존
 

@@ -698,6 +698,33 @@ tr.empty td {
 .dt-list > li:last-child { border-bottom: none; }
 .dt-list .path { min-width: 0; }
 .ago { flex: none; font-size: 12px; color: var(--muted); }
+
+/* ── Settings: 설정 묶음 카드 — 줄마다 이름·설명(왼쪽)과 칸·출처·되돌리기(오른쪽) ── */
+#st-error { margin-bottom: 12px; }
+.st-card { max-width: 880px; margin-bottom: 16px; padding: 0 20px 4px; }
+.st-note { margin-top: -2px; font-size: 12px; line-height: 16px; }
+.st-list { margin: 0; padding: 0; list-style: none; }
+.st-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--stroke);
+}
+.st-row:last-child { border-bottom: none; }
+.st-text { flex: 1 1 320px; min-width: 0; }
+.st-text label, .st-name { font-weight: 600; }
+.st-text .muted { margin-top: 2px; font-size: 12px; line-height: 16px; }
+.st-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; flex: none; max-width: 100%; }
+.st-ro .st-ctl { flex: 1 1 240px; justify-content: flex-end; min-width: 0; overflow-wrap: anywhere; }
+.st-src { min-width: 80px; font-size: 12px; color: var(--muted); }
+#st-check-agent-calls { width: 80px; }
+/* 보안 키 칸 — 좁은 화면에서는 입력 칸·버튼이 다음 줄로 */
+.st-key-row { flex-wrap: wrap; max-width: 600px; margin: 12px 0 16px; }
+.st-key-row input { flex: 1 1 160px; }
+#st-lock-error, #st-key-error { margin: -8px 0 16px; }
 .dt-inline { display: flex; gap: 6px; margin-top: 10px; }
 .dt-inline input { flex: 1; min-width: 0; }
 .dt-inline button { flex: none; }

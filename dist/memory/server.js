@@ -16690,8 +16690,8 @@ var require_dist2 = __commonJS(function(exports, module) {
 });
 
 // hooks/config.ts
-import { readFileSync, existsSync } from "fs";
-import { join, isAbsolute } from "path";
+import { readFileSync, existsSync, mkdirSync, writeFileSync } from "fs";
+import { join, isAbsolute, dirname } from "path";
 import { homedir } from "os";
 import { fileURLToPath } from "url";
 async function readStdinJson() {
@@ -16744,8 +16744,36 @@ function loadConfig(projectDir) {
     "external-address": typeof merged["external-address"] === "string" && merged["external-address"].trim() ? merged["external-address"].trim() : null,
     "policy-priority": normalizePriority(merged["policy-priority"]),
     "check-agent-calls": Number.isInteger(merged["check-agent-calls"]) && merged["check-agent-calls"] >= 0 ? merged["check-agent-calls"] : DEFAULTS["check-agent-calls"],
+    "check-on-commit": merged["check-on-commit"] !== false,
+    "check-output": merged["check-output"] === true,
     "topic-recommend": merged["topic-recommend"] !== false
   };
+}
+function patchProjectConfig(projectDir, key, value) {
+  const check = EDITABLE_KEYS[key];
+  if (!check)
+    throw new Error(`\uBC14\uAFC0 \uC218 \uC5C6\uB294 \uC124\uC815: ${key}`);
+  if (value !== undefined && !check(value))
+    throw new Error(`\uC798\uBABB\uB41C \uAC12: ${key} = ${JSON.stringify(value)}`);
+  const p = join(projectDir, ".claude", "nunchi.json");
+  let raw = {};
+  if (existsSync(p)) {
+    try {
+      raw = JSON.parse(readFileSync(p, "utf8").trim());
+    } catch {
+      raw = null;
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+      throw new Error(`${p}\uC744(\uB97C) \uD574\uC11D\uD560 \uC218 \uC5C6\uC5B4 \uC800\uC7A5\uD558\uC9C0 \uC54A\uC558\uB2E4 \u2014 \uD30C\uC77C\uC744 \uC9C1\uC811 \uACE0\uCE5C \uB4A4 \uB2E4\uC2DC \uC2DC\uB3C4`);
+  }
+  const cfg = raw;
+  if (value === undefined)
+    delete cfg[key];
+  else
+    cfg[key] = value;
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, JSON.stringify(cfg, null, 2) + `
+`);
 }
 function normalizePriority(v) {
   if (v === "nunchi" || v === "ponytail")
@@ -16779,17 +16807,27 @@ function formatMemoryEntries(rows) {
   return rows.map((r) => `- (#${r.id}) [${label(r)}\xB7${trust(r)}] ${r.area}: ${r.rule} (\uADFC\uAC70: ${r.evidence})`).join(`
 `);
 }
-var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.15.0", DEFAULTS, DOC_FILENAME = "calibration.md", SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section, trust = (r) => r.section !== "task" ? `\uC2E0\uB8B0\uB3C4${r.confidence}` : r.confidence <= 1 ? "\uBBF8\uAC80\uC99D" : `\uC7AC\uD655\uC778 ${r.confidence - 1}\uD68C`;
+var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.15.0", DEFAULTS, DOC_FILENAME = "calibration.md", isBool = (v) => typeof v === "boolean", EDITABLE_KEYS, SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section, trust = (r) => r.section !== "task" ? `\uC2E0\uB8B0\uB3C4${r.confidence}` : r.confidence <= 1 ? "\uBBF8\uAC80\uC99D" : `\uC7AC\uD655\uC778 ${r.confidence - 1}\uD68C`;
 var init_config = __esm(() => {
   PLUGIN_ROOT = fileURLToPath(new URL(BUNDLED ? "../../" : "../", import.meta.url));
   DEFAULTS = {
     "check-agent-calls": 4,
+    "check-on-commit": true,
+    "check-output": false,
     "topic-recommend": true,
     "auto-start": true,
     path: ".claude/nunchi",
     port: null,
     "external-address": null,
     "policy-priority": null
+  };
+  EDITABLE_KEYS = {
+    "auto-start": isBool,
+    "check-agent-calls": (v) => Number.isInteger(v) && v >= 0,
+    "check-on-commit": isBool,
+    "check-output": isBool,
+    "topic-recommend": isBool,
+    "policy-priority": (v) => v === "nunchi" || v === "ponytail"
   };
   SECTION_LABEL = {
     prevent: "\uC7AC\uBC1C \uBC29\uC9C0",
@@ -16845,7 +16883,8 @@ var init_provider = __esm(() => {
 });
 
 // memory/memory-config.ts
-import { readFileSync as readFileSync4 } from "fs";
+import { existsSync as existsSync4, readFileSync as readFileSync4, writeFileSync as writeFileSync3 } from "fs";
+import { randomBytes, scryptSync, timingSafeEqual } from "crypto";
 import { join as join3 } from "path";
 function loadMemoryConfig(configPath) {
   try {
@@ -16859,6 +16898,48 @@ function loadMemoryConfig(configPath) {
   } catch {
     return { ...MEMORY_CONFIG_DEFAULTS };
   }
+}
+function hashSecret(secret) {
+  const salt = randomBytes(16);
+  return `scrypt$${salt.toString("hex")}$${scryptSync(secret, salt, 32).toString("hex")}`;
+}
+function verifySecret(secret, stored) {
+  const [alg, salt, hash] = stored.split("$");
+  if (alg !== "scrypt" || !salt || !hash || typeof secret !== "string")
+    return false;
+  const want = Buffer.from(hash, "hex");
+  if (!want.length)
+    return false;
+  return timingSafeEqual(scryptSync(secret, Buffer.from(salt, "hex"), want.length), want);
+}
+function readSettingsKey(configPath) {
+  if (!existsSync4(configPath))
+    return null;
+  try {
+    const v = JSON.parse(readFileSync4(configPath, "utf8").trim())?.settingsKey;
+    return typeof v === "string" && v ? v : null;
+  } catch {
+    return "unreadable";
+  }
+}
+function writeSettingsKey(configPath, next) {
+  let raw = {};
+  if (existsSync4(configPath)) {
+    try {
+      raw = JSON.parse(readFileSync4(configPath, "utf8").trim());
+    } catch {
+      raw = null;
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+      throw new Error(`${configPath}\uC744(\uB97C) \uD574\uC11D\uD560 \uC218 \uC5C6\uC5B4 \uC800\uC7A5\uD558\uC9C0 \uC54A\uC558\uB2E4 \u2014 \uD30C\uC77C\uC744 \uC9C1\uC811 \uACE0\uCE5C \uB4A4 \uB2E4\uC2DC \uC2DC\uB3C4`);
+  }
+  const cfg = raw;
+  if (next === null)
+    delete cfg.settingsKey;
+  else
+    cfg.settingsKey = hashSecret(next);
+  writeFileSync3(configPath, JSON.stringify(cfg, null, 2) + `
+`);
 }
 function resolveMemoryConn(projectDir) {
   const cfg = loadConfig(projectDir);
@@ -16895,7 +16976,7 @@ var { Server, Namespace, Socket } = import_dist.default;
 
 // memory/server.ts
 init_config();
-import { existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync5, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "fs";
+import { existsSync as existsSync5, mkdirSync as mkdirSync3, readFileSync as readFileSync5, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "fs";
 import { tmpdir } from "os";
 import { basename, extname, join as join4, resolve as resolve3, sep } from "path";
 
@@ -16925,8 +17006,8 @@ function inWorkspace(projectDir, folders, filePath) {
 }
 
 // memory/session-state.ts
-import { mkdirSync, readFileSync as readFileSync2, readdirSync, renameSync, rmSync, writeFileSync } from "fs";
-import { dirname, join as join2 } from "path";
+import { mkdirSync as mkdirSync2, readFileSync as readFileSync2, readdirSync, renameSync, rmSync, writeFileSync as writeFileSync2 } from "fs";
+import { dirname as dirname2, join as join2 } from "path";
 var TOPIC_AREA_MAX = 30;
 function sessionsDir(docDir) {
   return join2(docDir, "sessions");
@@ -16940,9 +17021,9 @@ function deliveredName(sid, agentId) {
   return SAFE_ID.test(agentId) ? `${sid}.${agentId}.delivered` : null;
 }
 function writeAtomic(path, data) {
-  mkdirSync(dirname(path), { recursive: true });
+  mkdirSync2(dirname2(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, data);
+  writeFileSync2(tmp, data);
   renameSync(tmp, path);
 }
 function writeSessionState(docDir, sid, s) {
@@ -18056,10 +18137,10 @@ init_memory_config();
 function initMemory(projectDir) {
   const cfg = loadConfig(projectDir);
   const dir = resolveDocDir(projectDir, cfg);
-  mkdirSync2(dir, { recursive: true });
+  mkdirSync3(dir, { recursive: true });
   const configPath = join4(dir, MEMORY_CONFIG_FILENAME);
-  if (!existsSync4(configPath)) {
-    writeFileSync2(configPath, JSON.stringify(MEMORY_CONFIG_DEFAULTS, null, 2) + `
+  if (!existsSync5(configPath)) {
+    writeFileSync4(configPath, JSON.stringify(MEMORY_CONFIG_DEFAULTS, null, 2) + `
 `);
   }
   const memoryConfig = loadMemoryConfig(configPath);
@@ -18140,7 +18221,7 @@ if (import.meta.main) {
         const pathname = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
         file = resolve3(dashDir, "." + (pathname === "/" ? "/index.html" : pathname));
       } catch {}
-      if (!file.startsWith(dashDir + sep) || !existsSync4(file)) {
+      if (!file.startsWith(dashDir + sep) || !existsSync5(file)) {
         res.writeHead(404).end();
         return;
       }
@@ -18170,6 +18251,8 @@ if (import.meta.main) {
       return res.doc ? "\uB80C\uB354" : "\uC5C6\uC74C";
     if ("stamp" in res)
       return String(res.stamp);
+    if (res.locked)
+      return "\uC7A0\uAE40";
     return "";
   };
   const handle = (ev, fn) => (ack) => {
@@ -18593,6 +18676,48 @@ if (import.meta.main) {
         return { rev, topic, topics: active, recommendOff };
       }, true);
       ws("ws:session", (p) => stateOf(sid(p.sessionId)));
+      const cfgState = () => {
+        let file = {};
+        try {
+          file = JSON.parse(readFileSync5(join4(projectDir, ".claude", "nunchi.json"), "utf8").trim()) ?? {};
+        } catch {}
+        const env = envConfig();
+        const config = loadConfig(projectDir);
+        const source = Object.fromEntries(Object.keys(config).map((k) => [k, Object.hasOwn(file, k) ? "project" : Object.hasOwn(env, k) ? "env" : "default"]));
+        const memory = {
+          file: configPath,
+          db: memoryConfig.db,
+          port: memoryConfig.port,
+          host: memoryConfig.host,
+          web: memoryConfig.web,
+          token: Boolean(memoryConfig.token),
+          model: memoryConfig.model,
+          modelProvider: PROVIDERS[memoryConfig.modelProvider] ? memoryConfig.modelProvider : DEFAULT_PROVIDER
+        };
+        return { config, source, editable: Object.keys(EDITABLE_KEYS), running: { docDir, port }, memory, keySet: readSettingsKey(configPath) !== null };
+      };
+      const unlocked = (p) => {
+        const h = readSettingsKey(configPath);
+        return h === null || verifySecret(p.secret, h);
+      };
+      const needKey = (p) => {
+        if (!unlocked(p))
+          throw new Error("\uBCF4\uC548 \uD0A4\uAC00 \uB9DE\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4 \u2014 Settings \uD0ED\uC5D0\uC11C \uD0A4\uB97C \uB2E4\uC2DC \uC785\uB825\uD558\uC138\uC694");
+      };
+      ws("cfg:get", (p) => unlocked(p) ? cfgState() : { locked: true });
+      ws("cfg:set", (p) => {
+        needKey(p);
+        patchProjectConfig(projectDir, String(p.key), p.reset ? undefined : p.value);
+        return cfgState();
+      });
+      ws("cfg:key", (p) => {
+        needKey(p);
+        const next = p.next;
+        if (next !== null && (typeof next !== "string" || next.length < 4 || next.length > 256))
+          throw new Error("\uBCF4\uC548 \uD0A4\uB294 4\u2013256\uC790\uC5EC\uC57C \uD569\uB2C8\uB2E4");
+        writeSettingsKey(configPath, next);
+        return cfgState();
+      });
       socket.on("mem:shutdown", (ack) => {
         console.log(`[${ts()}] mem:shutdown \u2014 \uC885\uB8CC`);
         if (typeof ack === "function")
@@ -18640,10 +18765,14 @@ export {
   DEFAULT_PORT,
   MEMORY_CONFIG_DEFAULTS,
   MEMORY_CONFIG_FILENAME,
+  hashSecret,
   initMemory,
   loadMemoryConfig,
   pickKeywordsLine,
+  readSettingsKey,
   resolveMemoryConn,
   resolveMemoryPort,
-  spawnProvider
+  spawnProvider,
+  verifySecret,
+  writeSettingsKey
 };

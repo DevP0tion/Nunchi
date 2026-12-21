@@ -15,8 +15,11 @@ import { basename, extname, join, resolve, sep } from "node:path";
 import {
   BUNDLED,
   PLUGIN_ROOT,
+  EDITABLE_KEYS,
   VERSION,
+  envConfig,
   loadConfig,
+  patchProjectConfig,
   resolveDocDir,
   resolveDocPath,
 } from "../hooks/config.ts";
@@ -43,6 +46,9 @@ import {
   MEMORY_CONFIG_DEFAULTS,
   MEMORY_CONFIG_FILENAME,
   loadMemoryConfig,
+  readSettingsKey,
+  verifySecret,
+  writeSettingsKey,
   type MemoryConfig,
 } from "./memory-config.ts";
 
@@ -191,6 +197,7 @@ if (import.meta.main) {
     if (res.removed !== undefined) return `removed=${res.removed}`;
     if ("doc" in res) return res.doc ? "렌더" : "없음";
     if ("stamp" in res) return String(res.stamp);
+    if (res.locked) return "잠김";
     return "";
   };
   const handle = (ev: string, fn: () => Record<string, unknown>) => (ack: Ack) => {
@@ -640,6 +647,55 @@ if (import.meta.main) {
       return { rev, topic, topics: active, recommendOff };
     }, true);
     ws("ws:session", (p) => stateOf(sid(p.sessionId)));
+    // ── 플러그인 설정 (대시보드 Settings 탭) — 프로젝트 .claude/nunchi.json ──
+    /** 지금 적용되는 값과 키마다 어디서 왔는지(project = nunchi.json, env = 플러그인 userConfig, default = 기본값) */
+    const cfgState = () => {
+      let file: Record<string, unknown> = {};
+      try { file = JSON.parse(readFileSync(join(projectDir, ".claude", "nunchi.json"), "utf8").trim()) ?? {}; } catch { /* 없거나 손상 — 저장 때 cfg:set이 거부한다 */ }
+      const env = envConfig();
+      const config = loadConfig(projectDir);
+      const source = Object.fromEntries(Object.keys(config).map((k) =>
+        [k, Object.hasOwn(file, k) ? "project" : Object.hasOwn(env, k) ? "env" : "default"]));
+      // path·port는 실행 중인 서버가 실제로 쓰는 값을 함께 보낸다 (nunchi.json의 port가 없으면 memory-config.json의 port)
+      // memory: 서버가 기동 때 읽은 memory-config.json (표시 전용). token은 값을 보내지 않고 설정 여부만 — host 공개 시 노출 방지
+      const memory = {
+        file: configPath,
+        db: memoryConfig.db,
+        port: memoryConfig.port,
+        host: memoryConfig.host,
+        web: memoryConfig.web,
+        token: Boolean(memoryConfig.token),
+        model: memoryConfig.model,
+        modelProvider: PROVIDERS[memoryConfig.modelProvider] ? memoryConfig.modelProvider : DEFAULT_PROVIDER, // 알 수 없는 값은 기동 때 기본값으로 대체됨
+      };
+      return { config, source, editable: Object.keys(EDITABLE_KEYS), running: { docDir, port }, memory, keySet: readSettingsKey(configPath) !== null };
+    };
+    // 보안 키(memory-config.json의 settingsKey 해시)가 있으면 cfg:*는 p.secret이 맞을 때만 읽고 쓴다.
+    // 요청마다 파일을 다시 읽는다 — 파일에서 지우면 재시작 없이 풀린다.
+    // shortcut: 실패 횟수 제한 없음(scrypt 비용 수십 ms만 시도를 늦춘다), host 공개로 쓰면 token도 함께 설정할 것
+    const unlocked = (p: any) => {
+      const h = readSettingsKey(configPath);
+      return h === null || verifySecret(p.secret, h);
+    };
+    const needKey = (p: any) => {
+      if (!unlocked(p)) throw new Error("보안 키가 맞지 않습니다 — Settings 탭에서 키를 다시 입력하세요");
+    };
+    ws("cfg:get", (p) => (unlocked(p) ? cfgState() : { locked: true }));
+    // value 생략·reset: true = 키를 지워 플러그인 설정·기본값으로 되돌린다
+    ws("cfg:set", (p) => {
+      needKey(p);
+      patchProjectConfig(projectDir, String(p.key), p.reset ? undefined : p.value);
+      return cfgState();
+    });
+    // 보안 키 설정·변경(next: 새 키)·해제(next: null) — 이미 있으면 지금 키(secret)가 맞아야 한다
+    ws("cfg:key", (p) => {
+      needKey(p);
+      const next = p.next;
+      if (next !== null && (typeof next !== "string" || next.length < 4 || next.length > 256))
+        throw new Error("보안 키는 4–256자여야 합니다");
+      writeSettingsKey(configPath, next);
+      return cfgState();
+    });
     socket.on("mem:shutdown", (ack) => {
       console.log(`[${ts()}] mem:shutdown — 종료`);
       if (typeof ack === "function") ack({ ok: true });
