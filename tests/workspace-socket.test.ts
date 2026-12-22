@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { io as ioc, type Socket } from "socket.io-client";
@@ -748,6 +749,93 @@ test("cfg:get·cfg:set — 바꾼 키만 nunchi.json에 쓰고 다른 키는 보
     expect(readFileSync(file, "utf8")).toBe("{ broken");
   });
 });
+
+test("cfg:server — 검사에 걸리면 아무것도 쓰지 않고, 통과하면 두 파일을 쓰고 서버가 새 설정으로 다시 뜬다", async () => {
+  const A = mkdtempSync(join(tmpdir(), "nunchi-ws-"));
+  await assignFreePort(A);
+  let mem = await connectMemory(A);
+  const open = async () => {
+    const s = ioc(`http://127.0.0.1:${resolveMemoryPort(A)}`, { reconnection: false }) as Raw;
+    s.call = (ev, p) => (p === undefined ? s.timeout(5000).emitWithAck(ev) : s.timeout(5000).emitWithAck(ev, p));
+    await new Promise<void>((res, rej) => { s.once("connect", () => res()); s.once("connect_error", rej); });
+    return s;
+  };
+  /** 서버가 끝났다가(disconnect) 다시 뜰 때까지 — noSpawn이라 스스로 다시 뜬 서버에만 붙는다 */
+  const reborn = async (old: Raw) => {
+    await new Promise<void>((res) => (old.disconnected ? res() : old.once("disconnect", () => res())));
+    for (let i = 0; i < 60; i++) {
+      try { return await connectMemory(A, { noSpawn: true }); } catch { await new Promise((r) => setTimeout(r, 250)); }
+    }
+    throw new Error("서버가 다시 뜨지 않았다");
+  };
+  let raw = await open();
+  try {
+    const nunchi = join(A, ".claude", "nunchi.json");
+    const docDir = resolveDocDir(A, loadConfig(A));
+    const memCfg = join(docDir, "memory-config.json");
+    const port = resolveMemoryPort(A);
+    const before = [readFileSync(nunchi, "utf8"), readFileSync(memCfg, "utf8")];
+    expect((await raw.call("cfg:get")).providers).toEqual(["claude", "codex", "gemini"]);
+
+    // 잘못된 키·값은 통째로 거부 — 함께 보낸 멀쩡한 값도 쓰지 않는다
+    for (const bad of [
+      { nunchi: { port: 0 } },
+      { nunchi: { path: "  " } },
+      { nunchi: { "auto-start": false } }, // cfg:set의 키
+      { memory: { db: "../escape.db" } },
+      { memory: { db: ".." } },
+      { memory: { model: "haiku & calc" } }, // CLI 인자로 넘어가는 값
+      { memory: { modelProvider: "nope" } },
+      { memory: { modelProvider: "constructor" } },
+      { memory: { host: "true" } },
+      { memory: { token: "" } },
+      { memory: { settingsKey: "x" } }, // 보안 키는 cfg:key로만
+      { nunchi: { port: 1 }, memory: { web: "yes" } },
+    ]) expect((await raw.call("cfg:server", bad)).ok).toBe(false);
+    expect([readFileSync(nunchi, "utf8"), readFileSync(memCfg, "utf8")]).toEqual(before);
+
+    // 포트는 그대로 두고 memory-config.json만 — 같은 포트에서 다시 뜬다. 보내지 않은 키는 그대로
+    const r1 = await raw.call("cfg:server", { memory: { model: "haiku", modelProvider: "codex", token: "s3cret" } });
+    expect(r1).toMatchObject({ ok: true, restart: true, port, web: false });
+    expect(JSON.parse(readFileSync(memCfg, "utf8"))).toMatchObject({ db: "memory.db", model: "haiku", modelProvider: "codex", token: "s3cret" });
+    expect(readFileSync(nunchi, "utf8")).toBe(before[0]);
+    mem = await reborn(raw); // 새 토큰으로 붙는다 (resolveMemoryConn이 파일에서 읽는다)
+    const tokened = ioc(`http://127.0.0.1:${port}`, { reconnection: false, auth: { token: "s3cret" } }) as Raw;
+    tokened.call = (ev, p) => tokened.timeout(5000).emitWithAck(ev, p ?? {});
+    await new Promise<void>((res, rej) => { tokened.once("connect", () => res()); tokened.once("connect_error", rej); });
+    const g1 = await tokened.call("cfg:get");
+    expect(g1.memory).toMatchObject({ model: "haiku", modelProvider: "codex", token: true });
+    expect(JSON.stringify(g1)).not.toContain("s3cret");
+
+    // 폴더·포트를 옮기고 토큰을 없앤다 — 새 폴더에 설정 파일이 없으면 지금 파일을 이어받는다
+    const next = createServer().listen(0, "127.0.0.1");
+    await new Promise((res) => next.once("listening", res));
+    const newPort = (next.address() as { port: number }).port;
+    await new Promise((res) => next.close(res));
+    await mem.add(env("옛 폴더의 기억"));
+    const r2 = await tokened.call("cfg:server", { nunchi: { path: "data/mem", port: newPort }, memory: { token: null, web: true } });
+    expect(r2).toMatchObject({ ok: true, restart: true, port: newPort, web: true });
+    expect(JSON.parse(readFileSync(nunchi, "utf8"))).toEqual({ port: newPort, path: "data/mem" });
+    expect(JSON.parse(readFileSync(join(A, "data", "mem", "memory-config.json"), "utf8")))
+      .toMatchObject({ model: "haiku", modelProvider: "codex", token: null, web: true });
+    mem = await reborn(tokened);
+    raw.close();
+    raw = await open();
+    const g2 = await raw.call("cfg:get");
+    expect(g2.running).toEqual({ docDir: join(A, "data", "mem"), port: newPort });
+    expect(await mem.list()).toEqual([]); // 기억은 옮기지 않는다 — 새 폴더의 DB
+    expect((await fetch(`http://127.0.0.1:${newPort}/`)).status).toBe(200); // web: true로 대시보드가 뜬다
+
+    // nunchi의 null = 키 삭제
+    expect((await raw.call("cfg:server", { nunchi: { path: null } })).ok).toBe(true);
+    expect(JSON.parse(readFileSync(nunchi, "utf8"))).toEqual({ port: newPort });
+    mem = await reborn(raw);
+  } finally {
+    raw.close();
+    await mem.shutdown();
+    await rmProject(A);
+  }
+}, 60000);
 
 test("cfg:key — 보안 키를 설정하면 cfg:get·cfg:set은 맞는 키로만 열리고, 파일에는 해시만 남는다", async () => {
   await withServer(async ({ A, raw, docDir }) => {

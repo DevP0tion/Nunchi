@@ -15,7 +15,9 @@ import { basename, extname, join, resolve, sep } from "node:path";
 import {
   BUNDLED,
   PLUGIN_ROOT,
+  DEFAULTS,
   EDITABLE_KEYS,
+  SERVER_KEYS,
   VERSION,
   envConfig,
   loadConfig,
@@ -45,12 +47,15 @@ import { DEFAULT_PROVIDER, PROVIDERS } from "./provider/index.ts";
 import {
   MEMORY_CONFIG_DEFAULTS,
   MEMORY_CONFIG_FILENAME,
+  checkMemoryPatch,
   loadMemoryConfig,
+  readRawConfig,
   readSettingsKey,
   verifySecret,
   writeSettingsKey,
   type MemoryConfig,
 } from "./memory-config.ts";
+import { spawnServer } from "./spawn.ts";
 
 // 기존 import 경로 호환 — client는 이 진입 파일이 아니라 memory-config.ts를 직접 import해야 한다
 export * from "./memory-config.ts";
@@ -657,7 +662,7 @@ if (import.meta.main) {
       const source = Object.fromEntries(Object.keys(config).map((k) =>
         [k, Object.hasOwn(file, k) ? "project" : Object.hasOwn(env, k) ? "env" : "default"]));
       // path·port는 실행 중인 서버가 실제로 쓰는 값을 함께 보낸다 (nunchi.json의 port가 없으면 memory-config.json의 port)
-      // memory: 서버가 기동 때 읽은 memory-config.json (표시 전용). token은 값을 보내지 않고 설정 여부만 — host 공개 시 노출 방지
+      // memory: 서버가 기동 때 읽은 memory-config.json (cfg:server로 바꾼다). token은 값을 보내지 않고 설정 여부만 — host 공개 시 노출 방지
       const memory = {
         file: configPath,
         db: memoryConfig.db,
@@ -668,7 +673,7 @@ if (import.meta.main) {
         model: memoryConfig.model,
         modelProvider: PROVIDERS[memoryConfig.modelProvider] ? memoryConfig.modelProvider : DEFAULT_PROVIDER, // 알 수 없는 값은 기동 때 기본값으로 대체됨
       };
-      return { config, source, editable: Object.keys(EDITABLE_KEYS), running: { docDir, port }, memory, keySet: readSettingsKey(configPath) !== null };
+      return { config, source, editable: Object.keys(EDITABLE_KEYS), running: { docDir, port }, memory, providers: Object.keys(PROVIDERS), keySet: readSettingsKey(configPath) !== null };
     };
     // 보안 키(memory-config.json의 settingsKey 해시)가 있으면 cfg:*는 p.secret이 맞을 때만 읽고 쓴다.
     // 요청마다 파일을 다시 읽는다 — 파일에서 지우면 재시작 없이 풀린다.
@@ -695,6 +700,41 @@ if (import.meta.main) {
         throw new Error("보안 키는 4–256자여야 합니다");
       writeSettingsKey(configPath, next);
       return cfgState();
+    });
+    // 서버가 기동 때 고정하는 값(nunchi.json의 path·port, memory-config.json) — 저장하고 곧바로 다시 시작한다.
+    // 훅·MCP는 이 파일들을 호출마다 다시 읽는다. 서버가 옛 값으로 남으면 MCP가 새 포트에서 서버를 못 찾아
+    // 하나 더 띄우고, 두 서버가 같은 DB를 잡는다.
+    // nunchi: null = 키 삭제(플러그인 설정·기본값으로). memory: 보낸 키만 바꾼다 (token은 생략 = 유지, null = 해제)
+    ws("cfg:server", (p) => {
+      needKey(p);
+      const nunchi: Record<string, unknown> = { ...p.nunchi };
+      const memory: Record<string, unknown> = { ...p.memory };
+      // 쓰기 전에 전부 검사한다 — 한쪽 파일만 바뀐 채 거부되지 않게
+      for (const [k, v] of Object.entries(nunchi))
+        if (!Object.hasOwn(SERVER_KEYS, k) || (v !== null && !SERVER_KEYS[k](v)))
+          throw new Error(`잘못된 값: ${k} = ${JSON.stringify(v)}`);
+      checkMemoryPatch(memory);
+      const nextPath = typeof nunchi.path === "string" ? nunchi.path.trim()
+        : nunchi.path === null ? envConfig().path ?? DEFAULTS.path
+        : loadConfig(projectDir).path;
+      const nextDir = resolveDocDir(projectDir, { ...pluginCfg, path: nextPath });
+      mkdirSync(nextDir, { recursive: true }); // 만들 수 없는 폴더는 여기서 거부
+      // 데이터 폴더를 옮기면 설정 파일도 새 폴더에 쓴다 — 거기에 없으면 지금 파일(web·token·보안 키)을 이어받는다.
+      // 그러지 않으면 새 폴더의 기본값(web: false)으로 떠서 이 대시보드가 사라진다. 기억(DB)은 옮기지 않는다
+      const target = join(nextDir, MEMORY_CONFIG_FILENAME);
+      const raw = readRawConfig(existsSync(target) ? target : configPath); // 손상된 파일은 여기서 거부
+      for (const [k, v] of Object.entries(nunchi)) patchProjectConfig(projectDir, k, v ?? undefined, SERVER_KEYS);
+      writeFileSync(target, JSON.stringify({ ...raw, ...memory }, null, 2) + "\n");
+      const next = loadMemoryConfig(target);
+      // 응답이 나간 뒤에 후임을 띄우고 끝낸다 — 종료와 함께 포트가 풀리고, 후임은 뜨는 데 그보다 오래 걸린다
+      setTimeout(() => {
+        console.log(`[${ts()}] cfg:server — 설정 저장, 다시 시작`);
+        db.close();
+        io.close();
+        spawnServer(projectDir);
+        process.exit(0);
+      }, 300);
+      return { restart: true, port: loadConfig(projectDir).port ?? next.port, web: next.web };
     });
     socket.on("mem:shutdown", (ack) => {
       console.log(`[${ts()}] mem:shutdown — 종료`);

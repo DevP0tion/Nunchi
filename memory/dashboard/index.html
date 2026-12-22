@@ -208,7 +208,7 @@
     </section>
   </section>
 
-  <!-- Settings — 동작 설정 카드는 스크립트의 SETTINGS가 그린다. 연결·저장 위치는 실행 중인 서버가 기동 때 고정하므로 읽기 전용 -->
+  <!-- Settings — 동작 설정 카드는 스크립트의 SETTINGS가 그린다(바꾸는 즉시 저장). 서버가 기동 때 고정하는 값은 SERVER가 그리고, 저장하면 서버가 다시 시작한다 -->
   <section id="tab-settings" role="tabpanel" aria-labelledby="tabbtn-settings" hidden>
     <div class="page-head">
       <h1 class="page-title">Settings</h1>
@@ -227,20 +227,23 @@
     <p class="ws-hint">이 프로젝트의 <span class="path">.claude/nunchi.json</span>에 바로 저장합니다. 종료 점검·주제 권장은 다음 훅 실행부터, 자동 시작·우선 정책은 다음 세션부터 반영됩니다.</p>
     <p id="st-error" class="form-error" role="alert" hidden></p>
     <div id="st-groups"></div>
+    <form id="st-srv-form">
     <section class="card st-card">
-      <h2 class="lbl">연결·저장 (읽기 전용)</h2>
-      <p class="muted st-note">실행 중인 서버가 기동 때 정한 값입니다. 바꾸려면 nunchi.json을 직접 고친 뒤 memory server를 다시 시작하세요.</p>
-      <ul class="st-list">
-        <li class="st-row st-ro"><div class="st-text"><span class="st-name">데이터 폴더</span></div><div class="st-ctl"><span class="path" id="st-ro-dir"></span></div></li>
-        <li class="st-row st-ro"><div class="st-text"><span class="st-name">포트</span></div><div class="st-ctl"><span class="path" id="st-ro-port"></span></div></li>
-        <li class="st-row st-ro"><div class="st-text"><span class="st-name">외부 memory server 주소</span></div><div class="st-ctl"><span class="path" id="st-ro-ext"></span></div></li>
-      </ul>
+      <h2 class="lbl">연결·저장 — nunchi.json</h2>
+      <p class="muted st-note">memory server가 시작할 때 정하는 값입니다. 아래 버튼으로 저장하면 memory server를 다시 시작해 바로 반영합니다. 지금 실행 중: <span class="path" id="st-ro-dir"></span> · 포트 <span class="path" id="st-ro-port"></span></p>
+      <ul id="st-srv-nunchi" class="st-list"></ul>
     </section>
     <section class="card st-card">
-      <h2 class="lbl">memory server — memory-config.json (읽기 전용)</h2>
-      <p class="muted st-note">memory server가 시작할 때 읽은 값입니다. 바꾸려면 아래 설정 파일을 고친 뒤 memory server를 다시 시작하세요. 접속 토큰은 값을 표시하지 않습니다.</p>
-      <ul id="st-mem" class="st-list"></ul>
+      <h2 class="lbl">memory server — memory-config.json</h2>
+      <p class="muted st-note">설정 파일: <span class="path" id="st-mem-file"></span></p>
+      <ul id="st-srv-memory" class="st-list"></ul>
     </section>
+    <div class="st-srv-actions">
+      <button type="submit" class="primary" id="st-srv-submit">저장하고 다시 시작</button>
+      <span id="st-srv-status" class="muted" role="status"></span>
+    </div>
+    <p id="st-srv-error" class="form-error" role="alert" hidden></p>
+    </form>
     <!-- 보안 키 설정·변경·해제 — memory-config.json에는 해시만 저장. 이 브라우저 탭은 sessionStorage에 키를 기억한다 -->
     <form id="st-key-form" class="card st-card">
       <h2 class="lbl">보안 키</h2>
@@ -1290,12 +1293,16 @@
         { key: "policy-priority", type: "choice", label: "ponytail과 판단이 엇갈릴 때", desc: "ponytail이 켜져 있을 때 작업 강도 판단이 충돌하면 따를 쪽입니다.",
           options: [["", "미결정 — 첫 충돌 때 묻기"], ["nunchi", "nunchi (보정 DB)"], ["ponytail", "ponytail"]] },
       ] },
+      { group: "외부 서버", items: [
+        { key: "external-address", type: "text", label: "외부 memory server 주소", desc: "설정하면 훅·MCP가 이 프로젝트의 서버 대신 그 주소로 연결합니다 (예: http://192.168.0.10:41720). 다음 연결부터 반영되고, 비우면 쓰지 않습니다. 이 대시보드는 계속 이 프로젝트의 서버를 보여 줍니다." },
+      ] },
     ];
     const SRC_LABEL = { project: "nunchi.json", env: "플러그인 설정", default: "기본값" };
     const settingCtl = (it) => {
       const a = `id="st-${it.key}" data-cfg="${it.key}" aria-describedby="st-${it.key}-desc st-${it.key}-src"`;
       if (it.type === "bool") return `<input type="checkbox" ${a}>`;
       if (it.type === "int") return `<input type="number" min="0" step="1" inputmode="numeric" ${a}>`;
+      if (it.type === "text") return `<input type="text" maxlength="300" placeholder="사용 안 함" ${a}>`;
       return `<select ${a}>${it.options.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select>`;
     };
     $("st-groups").innerHTML = SETTINGS.map((g) => `<section class="card st-card"><h2 class="lbl">${g.group}</h2><ul class="st-list">${g.items.map((it) => `
@@ -1304,7 +1311,56 @@
         <div class="st-ctl">${settingCtl(it)}<span class="st-src" id="st-${it.key}-src"></span><button class="link" data-reset="${it.key}" aria-label="${it.label} 되돌리기" title="nunchi.json에서 이 값을 지웁니다 (플러그인 설정·기본값으로)" hidden>되돌리기</button></div>
       </li>`).join("")}</ul></section>`).join("");
 
+    // ── 서버가 기동 때 고정하는 값 — 한꺼번에 저장하고 memory server를 다시 시작한다 (cfg:server). 서버가 키·값을 검사한다 ──
+    const SERVER = {
+      nunchi: [
+        { key: "path", type: "text", label: "데이터 폴더", desc: "memory.db와 memory-config.json을 두는 폴더입니다 (프로젝트 기준 상대 경로 또는 절대 경로). 바꿔도 기억은 옮기지 않고 새 폴더의 DB를 씁니다. 비우면 플러그인 설정·기본값을 씁니다." },
+        { key: "port", type: "port", label: "포트", desc: "비우면 플러그인 설정이나 아래 memory-config.json의 포트를 씁니다." },
+      ],
+      memory: [
+        { key: "db", type: "text", required: true, label: "DB 파일", desc: "데이터 폴더 안의 파일 이름입니다. 바꿔도 기억은 옮기지 않습니다." },
+        { key: "port", type: "port", required: true, label: "포트", desc: "nunchi.json이나 플러그인 설정에 포트가 있으면 쓰이지 않습니다." },
+        { key: "host", type: "bool", label: "외부 공개", desc: "켜면 다른 컴퓨터에서도 접속할 수 있습니다 (0.0.0.0). 접속 토큰과 보안 키를 함께 설정하세요." },
+        { key: "web", type: "bool", label: "웹 대시보드", desc: "끄면 다시 시작한 뒤 이 대시보드가 뜨지 않습니다. 다시 켜려면 memory-config.json을 직접 고치세요." },
+        { key: "token", type: "secret", label: "접속 토큰", desc: "값은 표시하지 않습니다. 비워 두면 지금 상태를 그대로 둡니다." },
+        { key: "model", type: "text", label: "키워드 보강 모델", desc: "기록할 때 검색 키워드를 만들 모델입니다 (예: haiku). 비우면 쓰지 않습니다." },
+        { key: "modelProvider", type: "choice", label: "키워드 보강 CLI", desc: "키워드 보강에 쓸 CLI입니다." },
+      ],
+    };
+    const serverCtl = (file, it) => {
+      const id = `st-srv-${file}-${it.key}`;
+      const a = `id="${id}" data-srv="${file}.${it.key}" aria-describedby="${id}-desc"${it.required ? " required" : ""}`;
+      if (it.type === "bool") return `<input type="checkbox" ${a}>`;
+      if (it.type === "port") return `<input type="number" min="1" max="65535" step="1" inputmode="numeric" ${a}>`;
+      if (it.type === "choice") return `<select ${a}></select>`;
+      if (it.type === "secret") return `<input type="password" maxlength="256" autocomplete="new-password" ${a}>
+        <label class="st-check" id="st-srv-token-clear-row" hidden><input type="checkbox" id="st-srv-token-clear"> 토큰 없애기</label>`;
+      return `<input type="text" maxlength="500" spellcheck="false" ${a}>`;
+    };
+    for (const [file, items] of Object.entries(SERVER)) $(`st-srv-${file}`).innerHTML = items.map((it) => `
+      <li class="st-row">
+        <div class="st-text"><label for="st-srv-${file}-${it.key}">${it.label}</label><p class="muted" id="st-srv-${file}-${it.key}-desc">${it.desc}</p></div>
+        <div class="st-ctl st-wide">${serverCtl(file, it)}</div>
+      </li>`).join("");
+
+    const srvValue = (el) => (el.type === "checkbox" ? String(el.checked) : el.value);
     function renderSettings(r) {
+      const sv = { nunchi: r.config, memory: r.memory };
+      const cli = $("st-srv-memory-modelProvider");
+      if (!cli.options.length) cli.innerHTML = r.providers.map((p) => `<option>${esc(p)}</option>`).join("");
+      for (const el of document.querySelectorAll("[data-srv]")) {
+        // 이 화면은 위 설정을 바꿀 때마다 다시 그린다 — 아직 저장하지 않은 칸은 건드리지 않는다
+        if (el.dataset.init !== undefined && srvValue(el) !== el.dataset.init) continue;
+        const [file, key] = el.dataset.srv.split(".");
+        const v = sv[file][key];
+        if (el.type === "checkbox") el.checked = v;
+        else el.value = el.type === "password" ? "" : v ?? ""; // 토큰은 서버가 설정 여부만 보낸다
+        el.dataset.init = srvValue(el);
+      }
+      $("st-srv-memory-token").placeholder = r.memory.token ? "설정됨 — 바꾸려면 새 토큰" : "없음";
+      $("st-srv-token-clear").checked = false;
+      $("st-srv-token-clear-row").hidden = !r.memory.token;
+      $("st-mem-file").textContent = r.memory.file;
       for (const el of document.querySelectorAll("[data-cfg]")) {
         const v = r.config[el.dataset.cfg];
         if (el.type === "checkbox") el.checked = v;
@@ -1318,20 +1374,6 @@
       }
       $("st-ro-dir").textContent = r.running.docDir;
       $("st-ro-port").textContent = r.running.port;
-      $("st-ro-ext").textContent = r.config["external-address"] ?? "사용 안 함";
-      const m = r.memory;
-      $("st-mem").innerHTML = [
-        ["설정 파일", m.file],
-        ["DB 파일", m.db],
-        // nunchi.json·플러그인 설정에 port가 있으면 이 값은 쓰이지 않는다 (위 "포트"가 실제 값)
-        ["포트", r.config.port != null ? `${m.port} (쓰지 않음 — nunchi.json·플러그인 설정의 port가 우선)` : m.port],
-        ["접속 범위", m.host ? "외부 공개 (0.0.0.0)" : "이 컴퓨터만 (127.0.0.1)"],
-        ["웹 대시보드", m.web ? "켜짐" : "꺼짐"],
-        ["접속 토큰", m.token ? "설정됨" : "없음"],
-        ["키워드 보강 모델", m.model ?? "사용 안 함"],
-        ["키워드 보강 CLI", m.modelProvider],
-        ["Settings 보안 키", r.keySet ? "설정됨" : "없음"],
-      ].map(([k, v]) => `<li class="st-row st-ro"><div class="st-text"><span class="st-name">${k}</span></div><div class="st-ctl"><span class="path">${esc(v)}</span></div></li>`).join("");
       $("st-key-state").textContent = r.keySet
         ? "보안 키가 설정되어 있습니다. 이 탭의 설정을 읽고 바꾸려면 키가 필요합니다. Memory·WorkSpace 탭은 잠그지 않습니다."
         : "보안 키가 없습니다. 이 대시보드에 접속할 수 있으면 누구나 설정을 읽고 바꿀 수 있습니다.";
@@ -1402,6 +1444,46 @@
         await loadSettings();
       }
     }
+    $("st-srv-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const p = { secret, nunchi: {}, memory: {} };
+      for (const el of e.target.querySelectorAll("[data-srv]")) {
+        const [file, key] = el.dataset.srv.split(".");
+        // 바꾼 칸만 보낸다 — 플러그인 설정·기본값에서 온 값을 nunchi.json에 굳히지 않게. 빈 토큰 칸도 여기서 빠진다(그대로 둠)
+        if (srvValue(el) === el.dataset.init) continue;
+        // 빈 칸은 null — nunchi.json은 키를 지우고(플러그인 설정·기본값으로), 모델은 쓰지 않음
+        p[file][key] = el.type === "checkbox" ? el.checked
+          : el.type === "number" ? (el.value === "" ? null : Number(el.value))
+          : el.value.trim() || null;
+      }
+      const clear = $("st-srv-token-clear").checked;
+      if (clear) p.memory.token = null;
+      if (!(await ask("저장하고 memory server를 다시 시작할까요?", "연결된 세션은 다음 호출 때 다시 붙습니다. 데이터 폴더나 DB 파일을 바꿨다면 기억은 옮겨지지 않고 새 위치의 DB를 씁니다.", "다시 시작"))) return;
+      showError("st-srv-error", "");
+      let r;
+      try {
+        r = await req("cfg:server", p);
+      } catch (err) {
+        return showError("st-srv-error", `저장하지 못했습니다: ${errText(err)}`);
+      }
+      // 접속 토큰은 이 브라우저의 localStorage에 둔다(위 io()) — 바꾼 토큰으로 다시 붙도록 맞춘다
+      try { clear ? localStorage.removeItem("nunchi-token") : p.memory.token && localStorage.setItem("nunchi-token", p.memory.token); } catch {}
+      $("st-srv-submit").disabled = true;
+      if (!r.web) return void ($("st-srv-status").textContent = "저장했습니다. 웹 대시보드를 껐으므로 이 화면은 더 이상 갱신되지 않습니다.");
+      $("st-srv-status").textContent = "memory server를 다시 시작하는 중…";
+      // 포트가 바뀌었을 수 있다 — 새 주소가 응답할 때까지 기다렸다가 그 주소를 연다 (같은 주소면 새로 고침)
+      const url = `${location.protocol}//${location.hostname}:${r.port}/`;
+      for (let i = 0; i < 40; i++) {
+        await new Promise((done) => setTimeout(done, i ? 500 : 1000)); // 처음엔 이전 서버가 끝나기를 기다린다
+        try {
+          await fetch(url, { mode: "no-cors", cache: "no-store" });
+          return location.replace(url);
+        } catch {}
+      }
+      $("st-srv-status").textContent = "";
+      $("st-srv-submit").disabled = false;
+      showError("st-srv-error", `memory server가 다시 뜨지 않았습니다. ${url} 을 직접 열어 보세요. 다음 세션을 시작하면 다시 뜹니다.`);
+    });
     $("st-groups").addEventListener("change", (e) => {
       const el = e.target.closest("[data-cfg]");
       if (!el) return;

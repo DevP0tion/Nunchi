@@ -6,8 +6,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
-import { loadConfig, resolveDocDir } from "../hooks/config.ts";
-import { DEFAULT_PROVIDER } from "./provider/index.ts";
+import { isPort, loadConfig, resolveDocDir } from "../hooks/config.ts";
+import { DEFAULT_PROVIDER, PROVIDERS } from "./provider/index.ts";
 
 export const DB_FILENAME = "memory.db";
 export const MEMORY_CONFIG_FILENAME = "memory-config.json";
@@ -97,19 +97,44 @@ export function readSettingsKey(configPath: string): string | null {
   }
 }
 
+/** 파일에 적힌 그대로의 객체 (없으면 빈 객체). 손상된 파일은 거부한다 — 호출자가 덮어쓰지 않게 */
+export function readRawConfig(configPath: string): Record<string, unknown> {
+  if (!existsSync(configPath)) return {};
+  let raw: unknown = null;
+  try {
+    raw = JSON.parse(readFileSync(configPath, "utf8").trim());
+  } catch {
+    /* 아래에서 거부 */
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    throw new Error(`${configPath}을(를) 해석할 수 없어 저장하지 않았다 — 파일을 직접 고친 뒤 다시 시도`);
+  return raw as Record<string, unknown>;
+}
+
+/** 대시보드가 바꿀 수 있는 memory-config.json 키와 값 검사 (cfg:server). settingsKey는 cfg:key만 바꾼다.
+ *  db는 폴더 밖을 가리키지 못하게 파일 이름만, model은 CLI 인자로 넘어가므로(Windows는 cmd /c) 셸 문자를 받지 않는다 */
+const MEMORY_KEYS: Record<string, (v: unknown) => boolean> = {
+  db: (v) => typeof v === "string" && /^[\w.-]{1,100}$/.test(v) && !/^\.+$/.test(v),
+  port: isPort,
+  host: (v) => typeof v === "boolean",
+  web: (v) => typeof v === "boolean",
+  token: (v) => v === null || (typeof v === "string" && v.length >= 1 && v.length <= 256),
+  model: (v) => v === null || (typeof v === "string" && /^[\w.:/[\]-]{1,100}$/.test(v)),
+  modelProvider: (v) => typeof v === "string" && Object.hasOwn(PROVIDERS, v),
+};
+
+/** 모르는 키·잘못된 값이 하나라도 있으면 거부한다 */
+export function checkMemoryPatch(patch: Record<string, unknown>): void {
+  for (const [k, v] of Object.entries(patch)) {
+    if (!Object.hasOwn(MEMORY_KEYS, k)) throw new Error(`바꿀 수 없는 설정: ${k}`);
+    // token은 값을 오류에 싣지 않는다
+    if (!MEMORY_KEYS[k](v)) throw new Error(`잘못된 값: ${k}${k === "token" ? "" : ` = ${JSON.stringify(v)}`}`);
+  }
+}
+
 /** 보안 키를 설정(해시로 저장)하거나 해제(null)한다. 다른 키는 그대로 두고, 손상된 파일은 덮어쓰지 않는다 */
 export function writeSettingsKey(configPath: string, next: string | null): void {
-  let raw: unknown = {};
-  if (existsSync(configPath)) {
-    try {
-      raw = JSON.parse(readFileSync(configPath, "utf8").trim());
-    } catch {
-      raw = null;
-    }
-    if (!raw || typeof raw !== "object" || Array.isArray(raw))
-      throw new Error(`${configPath}을(를) 해석할 수 없어 저장하지 않았다 — 파일을 직접 고친 뒤 다시 시도`);
-  }
-  const cfg = raw as Record<string, unknown>;
+  const cfg = readRawConfig(configPath);
   if (next === null) delete cfg.settingsKey;
   else cfg.settingsKey = hashSecret(next);
   writeFileSync(configPath, JSON.stringify(cfg, null, 2) + "\n");

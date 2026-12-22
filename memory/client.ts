@@ -2,17 +2,15 @@
 // 서버가 안 떠 있으면 스폰 후 재접속한다. 여러 MCP가 동시에 스폰해도
 // 서버 쪽 포트 락(EADDRINUSE 즉시 종료)으로 하나만 살아남으므로 안전하다.
 import { io, type Socket } from "socket.io-client";
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { resolveMemoryConn } from "./memory-config.ts";
-import { BUNDLED, PLUGIN_ROOT, loadConfig } from "../hooks/config.ts";
+import { loadConfig } from "../hooks/config.ts";
+import { spawnServer } from "./spawn.ts";
 import type { MemoryEntry, MemorySection, MemoryTree, NewMemoryEntry } from "./store.ts";
 import type { Topic, TopicSummary } from "./topics.ts";
 import type { SessionStateFile } from "./session-state.ts";
-
-const SERVER_PATH = join(PLUGIN_ROOT, BUNDLED ? "dist/memory/server.js" : "memory/server.ts");
 
 /** 포트의 서버가 이 프로젝트 소유로 확인되지 않을 때. 다른 프로젝트 소유가 확인되면 스폰 경로가
  *  새 포트를 자동 할당하므로, 이 에러는 구버전 서버(소유 불명)·noSpawn 경로에서만 소비자에게 닿는다 */
@@ -205,39 +203,7 @@ export async function connectMemory(
         );
       }
       // 스폰 후 재시도 (동시 스폰 경쟁은 서버 포트 락이 정리)
-      // NUNCHI_NO_WINDOW=1: 창 없이 detached 스폰 — 테스트 전체 실행이 창 수십 개를 띄우지 않도록
-      if (process.platform === "win32" && process.env.NUNCHI_NO_WINDOW !== "1") {
-        // 터미널에서 실행 — 서버 생존이 눈에 보이고, 탭(창)을 닫으면 종료된다.
-        // (백그라운드 detached는 세션 종료 후 orphan으로 남아 memory.db를 잠그는 문제가 있었다)
-        const title = `Nunchi [${basename(projectDir)}]`;
-        const env = { ...process.env, CLAUDE_PROJECT_DIR: projectDir };
-        // wt는 ';'를 명령 구분자로 해석한다 — 인자에 섞여 있으면 cmd start로 폴백
-        if (Bun.which("wt") && !`${title}${projectDir}${SERVER_PATH}`.includes(";")) {
-          // Windows Terminal: 이름이 'nunchi'인 창에 탭으로 모은다 (창이 없으면 그 이름으로 생성).
-          // -d: 떠 있는 터미널이 호출자 env를 넘겨받지 못해도 서버의 cwd 폴백이 이 프로젝트를 가리키도록
-          spawn(
-            "wt",
-            ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH],
-            { env, detached: true, stdio: "ignore" }
-          ).unref();
-        } else {
-          // cmd /s /c: 바깥 따옴표 한 겹을 벗기고 안쪽을 보존. start의 첫 따옴표 인자는 창 제목.
-          spawn("cmd", ["/d", "/s", "/c", `"start "${title}" bun "${SERVER_PATH}""`], {
-            env,
-            detached: true,
-            stdio: "ignore",
-            windowsVerbatimArguments: true,
-          }).unref();
-        }
-      } else {
-        // 비Windows: 범용적인 '새 터미널 창' 실행 방법이 없어 기존 detached 백그라운드 유지
-        // detached: 부모(단명 클라이언트) 종료 시 자식이 함께 죽지 않도록
-        spawn("bun", [SERVER_PATH], {
-          env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir },
-          detached: true,
-          stdio: "ignore",
-        }).unref();
-      }
+      spawnServer(projectDir);
       for (let i = 0; i < 20 && !socket; i++) {
         await new Promise((r) => setTimeout(r, 250));
         socket = await tryConnect(url, 1000, token);

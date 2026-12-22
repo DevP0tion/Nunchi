@@ -16749,8 +16749,8 @@ function loadConfig(projectDir) {
     "topic-recommend": merged["topic-recommend"] !== false
   };
 }
-function patchProjectConfig(projectDir, key, value) {
-  const check = EDITABLE_KEYS[key];
+function patchProjectConfig(projectDir, key, value, keys = EDITABLE_KEYS) {
+  const check = Object.hasOwn(keys, key) ? keys[key] : undefined;
   if (!check)
     throw new Error(`\uBC14\uAFC0 \uC218 \uC5C6\uB294 \uC124\uC815: ${key}`);
   if (value !== undefined && !check(value))
@@ -16807,7 +16807,7 @@ function formatMemoryEntries(rows) {
   return rows.map((r) => `- (#${r.id}) [${label(r)}\xB7${trust(r)}] ${r.area}: ${r.rule} (\uADFC\uAC70: ${r.evidence})`).join(`
 `);
 }
-var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.16.0", DEFAULTS, DOC_FILENAME = "calibration.md", isBool = (v) => typeof v === "boolean", EDITABLE_KEYS, SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section, trust = (r) => r.section !== "task" ? `\uC2E0\uB8B0\uB3C4${r.confidence}` : r.confidence <= 1 ? "\uBBF8\uAC80\uC99D" : `\uC7AC\uD655\uC778 ${r.confidence - 1}\uD68C`;
+var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.16.0", DEFAULTS, DOC_FILENAME = "calibration.md", isBool = (v) => typeof v === "boolean", isText = (max) => (v) => typeof v === "string" && !!v.trim() && v.length <= max, isPort = (v) => Number.isInteger(v) && v >= 1 && v <= 65535, EDITABLE_KEYS, SERVER_KEYS, SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section, trust = (r) => r.section !== "task" ? `\uC2E0\uB8B0\uB3C4${r.confidence}` : r.confidence <= 1 ? "\uBBF8\uAC80\uC99D" : `\uC7AC\uD655\uC778 ${r.confidence - 1}\uD68C`;
 var init_config = __esm(() => {
   PLUGIN_ROOT = fileURLToPath(new URL(BUNDLED ? "../../" : "../", import.meta.url));
   DEFAULTS = {
@@ -16827,7 +16827,12 @@ var init_config = __esm(() => {
     "check-on-commit": isBool,
     "check-output": isBool,
     "topic-recommend": isBool,
-    "policy-priority": (v) => v === "nunchi" || v === "ponytail"
+    "policy-priority": (v) => v === "nunchi" || v === "ponytail",
+    "external-address": isText(300)
+  };
+  SERVER_KEYS = {
+    path: isText(500),
+    port: isPort
   };
   SECTION_LABEL = {
     prevent: "\uC7AC\uBC1C \uBC29\uC9C0",
@@ -16922,18 +16927,27 @@ function readSettingsKey(configPath) {
     return "unreadable";
   }
 }
-function writeSettingsKey(configPath, next) {
-  let raw = {};
-  if (existsSync4(configPath)) {
-    try {
-      raw = JSON.parse(readFileSync4(configPath, "utf8").trim());
-    } catch {
-      raw = null;
-    }
-    if (!raw || typeof raw !== "object" || Array.isArray(raw))
-      throw new Error(`${configPath}\uC744(\uB97C) \uD574\uC11D\uD560 \uC218 \uC5C6\uC5B4 \uC800\uC7A5\uD558\uC9C0 \uC54A\uC558\uB2E4 \u2014 \uD30C\uC77C\uC744 \uC9C1\uC811 \uACE0\uCE5C \uB4A4 \uB2E4\uC2DC \uC2DC\uB3C4`);
+function readRawConfig(configPath) {
+  if (!existsSync4(configPath))
+    return {};
+  let raw = null;
+  try {
+    raw = JSON.parse(readFileSync4(configPath, "utf8").trim());
+  } catch {}
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    throw new Error(`${configPath}\uC744(\uB97C) \uD574\uC11D\uD560 \uC218 \uC5C6\uC5B4 \uC800\uC7A5\uD558\uC9C0 \uC54A\uC558\uB2E4 \u2014 \uD30C\uC77C\uC744 \uC9C1\uC811 \uACE0\uCE5C \uB4A4 \uB2E4\uC2DC \uC2DC\uB3C4`);
+  return raw;
+}
+function checkMemoryPatch(patch) {
+  for (const [k, v] of Object.entries(patch)) {
+    if (!Object.hasOwn(MEMORY_KEYS, k))
+      throw new Error(`\uBC14\uAFC0 \uC218 \uC5C6\uB294 \uC124\uC815: ${k}`);
+    if (!MEMORY_KEYS[k](v))
+      throw new Error(`\uC798\uBABB\uB41C \uAC12: ${k}${k === "token" ? "" : ` = ${JSON.stringify(v)}`}`);
   }
-  const cfg = raw;
+}
+function writeSettingsKey(configPath, next) {
+  const cfg = readRawConfig(configPath);
   if (next === null)
     delete cfg.settingsKey;
   else
@@ -16949,7 +16963,7 @@ function resolveMemoryConn(projectDir) {
 function resolveMemoryPort(projectDir) {
   return resolveMemoryConn(projectDir).port;
 }
-var DB_FILENAME = "memory.db", MEMORY_CONFIG_FILENAME = "memory-config.json", DEFAULT_PORT = 41720, MEMORY_CONFIG_DEFAULTS, LOOPBACKS;
+var DB_FILENAME = "memory.db", MEMORY_CONFIG_FILENAME = "memory-config.json", DEFAULT_PORT = 41720, MEMORY_CONFIG_DEFAULTS, LOOPBACKS, MEMORY_KEYS;
 var init_memory_config = __esm(() => {
   init_config();
   init_provider();
@@ -16964,6 +16978,42 @@ var init_memory_config = __esm(() => {
     modelProvider: DEFAULT_PROVIDER
   };
   LOOPBACKS = ["127.0.0.1", "localhost", "::1"];
+  MEMORY_KEYS = {
+    db: (v) => typeof v === "string" && /^[\w.-]{1,100}$/.test(v) && !/^\.+$/.test(v),
+    port: isPort,
+    host: (v) => typeof v === "boolean",
+    web: (v) => typeof v === "boolean",
+    token: (v) => v === null || typeof v === "string" && v.length >= 1 && v.length <= 256,
+    model: (v) => v === null || typeof v === "string" && /^[\w.:/[\]-]{1,100}$/.test(v),
+    modelProvider: (v) => typeof v === "string" && Object.hasOwn(PROVIDERS, v)
+  };
+});
+
+// memory/spawn.ts
+import { spawn } from "child_process";
+import { basename, join as join4 } from "path";
+function spawnServer(projectDir) {
+  const env = { ...process.env, CLAUDE_PROJECT_DIR: projectDir };
+  if (process.platform === "win32" && process.env.NUNCHI_NO_WINDOW !== "1") {
+    const title = `Nunchi [${basename(projectDir)}]`;
+    if (Bun.which("wt") && !`${title}${projectDir}${SERVER_PATH}`.includes(";")) {
+      spawn("wt", ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH], { env, detached: true, stdio: "ignore" }).unref();
+    } else {
+      spawn("cmd", ["/d", "/s", "/c", `"start "${title}" bun "${SERVER_PATH}""`], {
+        env,
+        detached: true,
+        stdio: "ignore",
+        windowsVerbatimArguments: true
+      }).unref();
+    }
+  } else {
+    spawn("bun", [SERVER_PATH], { env, detached: true, stdio: "ignore" }).unref();
+  }
+}
+var SERVER_PATH;
+var init_spawn = __esm(() => {
+  init_config();
+  SERVER_PATH = join4(PLUGIN_ROOT, BUNDLED ? "dist/memory/server.js" : "memory/server.ts");
 });
 
 // memory/server.ts
@@ -16978,7 +17028,7 @@ var { Server, Namespace, Socket } = import_dist.default;
 init_config();
 import { existsSync as existsSync5, mkdirSync as mkdirSync3, readFileSync as readFileSync5, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "fs";
 import { tmpdir } from "os";
-import { basename, extname, join as join4, resolve as resolve3, sep } from "path";
+import { basename as basename2, extname, join as join5, resolve as resolve3, sep } from "path";
 
 // memory/store.ts
 import { existsSync as existsSync3, readFileSync as readFileSync3, renameSync as renameSync2 } from "fs";
@@ -18133,18 +18183,19 @@ function importLegacyDoc(store, docPath) {
 // memory/server.ts
 init_provider();
 init_memory_config();
+init_spawn();
 init_memory_config();
 function initMemory(projectDir) {
   const cfg = loadConfig(projectDir);
   const dir = resolveDocDir(projectDir, cfg);
   mkdirSync3(dir, { recursive: true });
-  const configPath = join4(dir, MEMORY_CONFIG_FILENAME);
+  const configPath = join5(dir, MEMORY_CONFIG_FILENAME);
   if (!existsSync5(configPath)) {
     writeFileSync4(configPath, JSON.stringify(MEMORY_CONFIG_DEFAULTS, null, 2) + `
 `);
   }
   const memoryConfig = loadMemoryConfig(configPath);
-  const dbPath = join4(dir, memoryConfig.db);
+  const dbPath = join5(dir, memoryConfig.db);
   return { dbPath, configPath, memoryConfig, port: cfg.port ?? memoryConfig.port };
 }
 function pickKeywordsLine(raw) {
@@ -18181,7 +18232,7 @@ if (import.meta.main) {
       `value: ${body}`
     ].join(`
 `);
-    const outFile = join4(tmpdir(), `nunchi-kw-${process.pid}-${++kwSeq}.txt`);
+    const outFile = join5(tmpdir(), `nunchi-kw-${process.pid}-${++kwSeq}.txt`);
     const proc = spawnProvider(provider.argv(model, outFile), prompt);
     const timer = setTimeout(() => proc.kill(), ENRICH_TIMEOUT_MS);
     try {
@@ -18207,7 +18258,7 @@ if (import.meta.main) {
     throw e;
   });
   if (memoryConfig.web) {
-    const dashDir = join4(PLUGIN_ROOT, "memory", "dashboard");
+    const dashDir = join5(PLUGIN_ROOT, "memory", "dashboard");
     const MIME = {
       ".html": "text/html; charset=utf-8",
       ".css": "text/css; charset=utf-8",
@@ -18376,7 +18427,7 @@ if (import.meta.main) {
     const kindOf = (k) => k === "level" || k === "method" ? k : undefined;
     io.on("connection", (socket) => {
       socket.on("mem:info", (ack) => handle("mem:info", () => ({ projectDir, dbPath, port, topicTags: true }))(ack));
-      socket.on("mem:doc", (ack) => handle("mem:doc", () => ({ doc: renderMemoryDoc(store, basename(projectDir)) }))(ack));
+      socket.on("mem:doc", (ack) => handle("mem:doc", () => ({ doc: renderMemoryDoc(store, basename2(projectDir)) }))(ack));
       socket.on("mem:add", (p, ack) => handle(`mem:add [${p.area}]`, () => {
         const session = p.sessionId ? sid(p.sessionId) : null;
         const names = Array.isArray(p.topics) ? [...new Set(p.topics.map((n) => String(n).trim()))] : null;
@@ -18679,7 +18730,7 @@ if (import.meta.main) {
       const cfgState = () => {
         let file = {};
         try {
-          file = JSON.parse(readFileSync5(join4(projectDir, ".claude", "nunchi.json"), "utf8").trim()) ?? {};
+          file = JSON.parse(readFileSync5(join5(projectDir, ".claude", "nunchi.json"), "utf8").trim()) ?? {};
         } catch {}
         const env = envConfig();
         const config = loadConfig(projectDir);
@@ -18694,7 +18745,7 @@ if (import.meta.main) {
           model: memoryConfig.model,
           modelProvider: PROVIDERS[memoryConfig.modelProvider] ? memoryConfig.modelProvider : DEFAULT_PROVIDER
         };
-        return { config, source, editable: Object.keys(EDITABLE_KEYS), running: { docDir, port }, memory, keySet: readSettingsKey(configPath) !== null };
+        return { config, source, editable: Object.keys(EDITABLE_KEYS), running: { docDir, port }, memory, providers: Object.keys(PROVIDERS), keySet: readSettingsKey(configPath) !== null };
       };
       const unlocked = (p) => {
         const h = readSettingsKey(configPath);
@@ -18717,6 +18768,33 @@ if (import.meta.main) {
           throw new Error("\uBCF4\uC548 \uD0A4\uB294 4\u2013256\uC790\uC5EC\uC57C \uD569\uB2C8\uB2E4");
         writeSettingsKey(configPath, next);
         return cfgState();
+      });
+      ws("cfg:server", (p) => {
+        needKey(p);
+        const nunchi = { ...p.nunchi };
+        const memory = { ...p.memory };
+        for (const [k, v] of Object.entries(nunchi))
+          if (!Object.hasOwn(SERVER_KEYS, k) || v !== null && !SERVER_KEYS[k](v))
+            throw new Error(`\uC798\uBABB\uB41C \uAC12: ${k} = ${JSON.stringify(v)}`);
+        checkMemoryPatch(memory);
+        const nextPath = typeof nunchi.path === "string" ? nunchi.path.trim() : nunchi.path === null ? envConfig().path ?? DEFAULTS.path : loadConfig(projectDir).path;
+        const nextDir = resolveDocDir(projectDir, { ...pluginCfg, path: nextPath });
+        mkdirSync3(nextDir, { recursive: true });
+        const target = join5(nextDir, MEMORY_CONFIG_FILENAME);
+        const raw = readRawConfig(existsSync5(target) ? target : configPath);
+        for (const [k, v] of Object.entries(nunchi))
+          patchProjectConfig(projectDir, k, v ?? undefined, SERVER_KEYS);
+        writeFileSync4(target, JSON.stringify({ ...raw, ...memory }, null, 2) + `
+`);
+        const next = loadMemoryConfig(target);
+        setTimeout(() => {
+          console.log(`[${ts()}] cfg:server \u2014 \uC124\uC815 \uC800\uC7A5, \uB2E4\uC2DC \uC2DC\uC791`);
+          db.close();
+          io.close();
+          spawnServer(projectDir);
+          process.exit(0);
+        }, 300);
+        return { restart: true, port: loadConfig(projectDir).port ?? next.port, web: next.web };
       });
       socket.on("mem:shutdown", (ack) => {
         console.log(`[${ts()}] mem:shutdown \u2014 \uC885\uB8CC`);
@@ -18765,10 +18843,12 @@ export {
   DEFAULT_PORT,
   MEMORY_CONFIG_DEFAULTS,
   MEMORY_CONFIG_FILENAME,
+  checkMemoryPatch,
   hashSecret,
   initMemory,
   loadMemoryConfig,
   pickKeywordsLine,
+  readRawConfig,
   readSettingsKey,
   resolveMemoryConn,
   resolveMemoryPort,

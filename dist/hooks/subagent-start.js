@@ -119,8 +119,8 @@ function loadConfig(projectDir) {
     "topic-recommend": merged["topic-recommend"] !== false
   };
 }
-function patchProjectConfig(projectDir, key, value) {
-  const check = EDITABLE_KEYS[key];
+function patchProjectConfig(projectDir, key, value, keys = EDITABLE_KEYS) {
+  const check = Object.hasOwn(keys, key) ? keys[key] : undefined;
   if (!check)
     throw new Error(`\uBC14\uAFC0 \uC218 \uC5C6\uB294 \uC124\uC815: ${key}`);
   if (value !== undefined && !check(value))
@@ -177,7 +177,7 @@ function formatMemoryEntries(rows) {
   return rows.map((r) => `- (#${r.id}) [${label(r)}\xB7${trust(r)}] ${r.area}: ${r.rule} (\uADFC\uAC70: ${r.evidence})`).join(`
 `);
 }
-var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.16.0", DEFAULTS, DOC_FILENAME = "calibration.md", isBool = (v) => typeof v === "boolean", EDITABLE_KEYS, SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section, trust = (r) => r.section !== "task" ? `\uC2E0\uB8B0\uB3C4${r.confidence}` : r.confidence <= 1 ? "\uBBF8\uAC80\uC99D" : `\uC7AC\uD655\uC778 ${r.confidence - 1}\uD68C`;
+var BUNDLED = true, PLUGIN_ROOT, VERSION = "0.16.0", DEFAULTS, DOC_FILENAME = "calibration.md", isBool = (v) => typeof v === "boolean", isText = (max) => (v) => typeof v === "string" && !!v.trim() && v.length <= max, isPort = (v) => Number.isInteger(v) && v >= 1 && v <= 65535, EDITABLE_KEYS, SERVER_KEYS, SECTION_LABEL, label = (r) => r.section === "recommend" ? `\uAD8C\uC7A5\xB7${r.kind === "method" ? "\uBC29\uBC95" : "\uAC15\uB3C4"}` : SECTION_LABEL[r.section] ?? r.section, trust = (r) => r.section !== "task" ? `\uC2E0\uB8B0\uB3C4${r.confidence}` : r.confidence <= 1 ? "\uBBF8\uAC80\uC99D" : `\uC7AC\uD655\uC778 ${r.confidence - 1}\uD68C`;
 var init_config = __esm(() => {
   PLUGIN_ROOT = fileURLToPath(new URL(BUNDLED ? "../../" : "../", import.meta.url));
   DEFAULTS = {
@@ -197,7 +197,12 @@ var init_config = __esm(() => {
     "check-on-commit": isBool,
     "check-output": isBool,
     "topic-recommend": isBool,
-    "policy-priority": (v) => v === "nunchi" || v === "ponytail"
+    "policy-priority": (v) => v === "nunchi" || v === "ponytail",
+    "external-address": isText(300)
+  };
+  SERVER_KEYS = {
+    path: isText(500),
+    port: isPort
   };
   SECTION_LABEL = {
     prevent: "\uC7AC\uBC1C \uBC29\uC9C0",
@@ -4211,18 +4216,27 @@ function readSettingsKey(configPath) {
     return "unreadable";
   }
 }
-function writeSettingsKey(configPath, next) {
-  let raw = {};
-  if (existsSync2(configPath)) {
-    try {
-      raw = JSON.parse(readFileSync3(configPath, "utf8").trim());
-    } catch {
-      raw = null;
-    }
-    if (!raw || typeof raw !== "object" || Array.isArray(raw))
-      throw new Error(`${configPath}\uC744(\uB97C) \uD574\uC11D\uD560 \uC218 \uC5C6\uC5B4 \uC800\uC7A5\uD558\uC9C0 \uC54A\uC558\uB2E4 \u2014 \uD30C\uC77C\uC744 \uC9C1\uC811 \uACE0\uCE5C \uB4A4 \uB2E4\uC2DC \uC2DC\uB3C4`);
+function readRawConfig(configPath) {
+  if (!existsSync2(configPath))
+    return {};
+  let raw = null;
+  try {
+    raw = JSON.parse(readFileSync3(configPath, "utf8").trim());
+  } catch {}
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    throw new Error(`${configPath}\uC744(\uB97C) \uD574\uC11D\uD560 \uC218 \uC5C6\uC5B4 \uC800\uC7A5\uD558\uC9C0 \uC54A\uC558\uB2E4 \u2014 \uD30C\uC77C\uC744 \uC9C1\uC811 \uACE0\uCE5C \uB4A4 \uB2E4\uC2DC \uC2DC\uB3C4`);
+  return raw;
+}
+function checkMemoryPatch(patch) {
+  for (const [k, v] of Object.entries(patch)) {
+    if (!Object.hasOwn(MEMORY_KEYS, k))
+      throw new Error(`\uBC14\uAFC0 \uC218 \uC5C6\uB294 \uC124\uC815: ${k}`);
+    if (!MEMORY_KEYS[k](v))
+      throw new Error(`\uC798\uBABB\uB41C \uAC12: ${k}${k === "token" ? "" : ` = ${JSON.stringify(v)}`}`);
   }
-  const cfg = raw;
+}
+function writeSettingsKey(configPath, next) {
+  const cfg = readRawConfig(configPath);
   if (next === null)
     delete cfg.settingsKey;
   else
@@ -4238,7 +4252,7 @@ function resolveMemoryConn(projectDir) {
 function resolveMemoryPort(projectDir) {
   return resolveMemoryConn(projectDir).port;
 }
-var DB_FILENAME = "memory.db", MEMORY_CONFIG_FILENAME = "memory-config.json", DEFAULT_PORT = 41720, MEMORY_CONFIG_DEFAULTS, LOOPBACKS;
+var DB_FILENAME = "memory.db", MEMORY_CONFIG_FILENAME = "memory-config.json", DEFAULT_PORT = 41720, MEMORY_CONFIG_DEFAULTS, LOOPBACKS, MEMORY_KEYS;
 var init_memory_config = __esm(() => {
   init_config();
   init_provider();
@@ -4253,13 +4267,48 @@ var init_memory_config = __esm(() => {
     modelProvider: DEFAULT_PROVIDER
   };
   LOOPBACKS = ["127.0.0.1", "localhost", "::1"];
+  MEMORY_KEYS = {
+    db: (v) => typeof v === "string" && /^[\w.-]{1,100}$/.test(v) && !/^\.+$/.test(v),
+    port: isPort,
+    host: (v) => typeof v === "boolean",
+    web: (v) => typeof v === "boolean",
+    token: (v) => v === null || typeof v === "string" && v.length >= 1 && v.length <= 256,
+    model: (v) => v === null || typeof v === "string" && /^[\w.:/[\]-]{1,100}$/.test(v),
+    modelProvider: (v) => typeof v === "string" && Object.hasOwn(PROVIDERS, v)
+  };
+});
+
+// memory/spawn.ts
+import { spawn } from "child_process";
+import { basename, join as join4 } from "path";
+function spawnServer(projectDir) {
+  const env = { ...process.env, CLAUDE_PROJECT_DIR: projectDir };
+  if (process.platform === "win32" && process.env.NUNCHI_NO_WINDOW !== "1") {
+    const title = `Nunchi [${basename(projectDir)}]`;
+    if (Bun.which("wt") && !`${title}${projectDir}${SERVER_PATH}`.includes(";")) {
+      spawn("wt", ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH], { env, detached: true, stdio: "ignore" }).unref();
+    } else {
+      spawn("cmd", ["/d", "/s", "/c", `"start "${title}" bun "${SERVER_PATH}""`], {
+        env,
+        detached: true,
+        stdio: "ignore",
+        windowsVerbatimArguments: true
+      }).unref();
+    }
+  } else {
+    spawn("bun", [SERVER_PATH], { env, detached: true, stdio: "ignore" }).unref();
+  }
+}
+var SERVER_PATH;
+var init_spawn = __esm(() => {
+  init_config();
+  SERVER_PATH = join4(PLUGIN_ROOT, BUNDLED ? "dist/memory/server.js" : "memory/server.ts");
 });
 
 // memory/client.ts
-import { spawn } from "child_process";
 import { existsSync as existsSync3, mkdirSync as mkdirSync3, readFileSync as readFileSync4, writeFileSync as writeFileSync4 } from "fs";
 import { createServer } from "http";
-import { basename, dirname as dirname3, join as join4, resolve as resolve2 } from "path";
+import { dirname as dirname3, join as join5, resolve as resolve2 } from "path";
 function sameProject(a, b) {
   const [x, y] = [resolve2(a), resolve2(b)];
   return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y;
@@ -4281,7 +4330,7 @@ async function assignFreePort(projectDir = process.env.CLAUDE_PROJECT_DIR || pro
       srv.close(() => res(p));
     });
   });
-  const cfgPath = join4(projectDir, ".claude", "nunchi.json");
+  const cfgPath = join5(projectDir, ".claude", "nunchi.json");
   let cfg = {};
   try {
     if (existsSync3(cfgPath))
@@ -4328,26 +4377,7 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
       if (!cfg["auto-start"]) {
         throw new Error(`[nunchi] memory server \uBBF8\uAE30\uB3D9 (port ${port}) \u2014 auto-start\uAC00 \uAEBC\uC838 \uC788\uC5B4 \uC2A4\uD3F0\uD558\uC9C0 \uC54A\uC74C`);
       }
-      if (process.platform === "win32" && process.env.NUNCHI_NO_WINDOW !== "1") {
-        const title = `Nunchi [${basename(projectDir)}]`;
-        const env = { ...process.env, CLAUDE_PROJECT_DIR: projectDir };
-        if (Bun.which("wt") && !`${title}${projectDir}${SERVER_PATH}`.includes(";")) {
-          spawn("wt", ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH], { env, detached: true, stdio: "ignore" }).unref();
-        } else {
-          spawn("cmd", ["/d", "/s", "/c", `"start "${title}" bun "${SERVER_PATH}""`], {
-            env,
-            detached: true,
-            stdio: "ignore",
-            windowsVerbatimArguments: true
-          }).unref();
-        }
-      } else {
-        spawn("bun", [SERVER_PATH], {
-          env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir },
-          detached: true,
-          stdio: "ignore"
-        }).unref();
-      }
+      spawnServer(projectDir);
       for (let i = 0;i < 20 && !socket; i++) {
         await new Promise((r) => setTimeout(r, 250));
         socket = await tryConnect(url, 1000, token);
@@ -4457,12 +4487,12 @@ async function connectMemory(projectDir = process.env.CLAUDE_PROJECT_DIR || proc
     }
   };
 }
-var SERVER_PATH, ProjectMismatchError;
+var ProjectMismatchError;
 var init_client = __esm(() => {
   init_esm_debug3();
   init_memory_config();
   init_config();
-  SERVER_PATH = join4(PLUGIN_ROOT, BUNDLED ? "dist/memory/server.js" : "memory/server.ts");
+  init_spawn();
   ProjectMismatchError = class ProjectMismatchError extends Error {
     port;
     expectedDir;

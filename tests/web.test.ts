@@ -250,19 +250,25 @@ test("대시보드 정적 파일: Memory 탭 주제 필터 (계획 5부)", () =>
   expect(html).toContain('$("flt-topic").value !== ""'); // filtersActive
 });
 
-test("대시보드 정적 파일: Settings 탭 — 동작 설정만 편집, 연결·저장은 읽기 전용", () => {
+test("대시보드 정적 파일: Settings 탭 — 동작 설정은 즉시 저장, 서버가 고정하는 값은 저장하고 다시 시작", () => {
   const dash = (f: string) => readFileSync(join(import.meta.dir, "..", "memory", "dashboard", f), "utf8");
   const html = dash("index.html");
   expect(html).toContain('id="tabbtn-settings" aria-controls="tab-settings"');
   expect(html).toContain('<section id="tab-settings" role="tabpanel" aria-labelledby="tabbtn-settings" hidden>');
-  // 편집 칸은 서버의 EDITABLE_KEYS와 같은 키만 — path·port·external-address는 표시만
-  for (const k of ["check-on-commit", "check-agent-calls", "check-output", "auto-start", "topic-recommend", "policy-priority"])
-    expect(html).toContain(`key: "${k}"`);
-  for (const k of ["path", "port", "external-address"]) expect(html).not.toContain(`key: "${k}"`);
-  for (const id of ["st-error", "st-ro-dir", "st-ro-port", "st-ro-ext", "st-mem"]) expect(html).toContain(`id="${id}"`);
-  // memory-config.json은 표시만 — 토큰은 설정 여부만, 값은 esc()를 거친다
-  expect(html).toContain('["접속 토큰", m.token ? "설정됨" : "없음"]');
-  expect(html).toContain('<span class="path">${esc(v)}</span>');
+  // 즉시 저장 칸(SETTINGS)은 서버의 EDITABLE_KEYS와 같은 키
+  const [instant, server] = html.split("const SERVER = {");
+  for (const k of ["check-on-commit", "check-agent-calls", "check-output", "auto-start", "topic-recommend", "policy-priority", "external-address"])
+    expect(instant).toContain(`key: "${k}"`);
+  // 서버가 기동 때 고정하는 값(SERVER)은 한 폼에서 cfg:server로 — 저장하면 서버가 다시 시작한다
+  for (const k of ["path", "port"]) expect(instant).not.toContain(`key: "${k}"`);
+  for (const k of ["path", "port", "db", "host", "web", "token", "model", "modelProvider"]) expect(server).toContain(`key: "${k}"`);
+  for (const id of ["st-error", "st-ro-dir", "st-ro-port", "st-srv-form", "st-srv-nunchi", "st-srv-memory", "st-srv-submit", "st-srv-error", "st-mem-file"])
+    expect(html).toContain(`id="${id}"`);
+  expect(html).toContain('req("cfg:server", p)');
+  expect(html).toContain("if (srvValue(el) === el.dataset.init) continue;"); // 바꾼 칸만 보낸다
+  // 접속 토큰은 값을 받지도 채우지도 않는다 — 비밀번호 칸, 설정 여부만 표시
+  expect(html).toContain('el.value = el.type === "password" ? "" : v ?? ""');
+  expect(html).toContain('r.memory.token ? "설정됨 — 바꾸려면 새 토큰" : "없음"');
   // 보안 키: 잠금 폼·설정 폼, cfg:* 요청마다 secret을 싣고 키는 sessionStorage에만 둔다
   for (const id of ["st-lock", "st-lock-input", "st-body", "st-key-form", "st-key-new", "st-key-confirm", "st-key-remove"])
     expect(html).toContain(`id="${id}"`);

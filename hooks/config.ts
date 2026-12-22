@@ -158,9 +158,12 @@ export function loadConfig(projectDir: string): NunchiConfig {
   };
 }
 
-/** 대시보드 설정 화면에서 바꿀 수 있는 키와 값 검사. path·port·external-address는 실행 중인 서버가
- *  기동 때 고정하므로 여기서 바꾸면 훅과 서버가 서로 다른 폴더·포트를 보게 된다 — 목록에서 뺀다 */
+/** 대시보드 설정 화면에서 바꾸는 즉시 저장하는 키와 값 검사 (cfg:set) — 훅·MCP가 호출마다 다시 읽는 값만.
+ *  path·port는 실행 중인 서버가 기동 때 고정하므로 여기서 바꾸면 훅과 서버가 서로 다른 폴더·포트를
+ *  보게 된다 — SERVER_KEYS로 따로 두고, 저장과 서버 다시 시작을 한 번에 한다 (cfg:server) */
 const isBool = (v: unknown) => typeof v === "boolean";
+const isText = (max: number) => (v: unknown) => typeof v === "string" && !!v.trim() && v.length <= max;
+export const isPort = (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 65535;
 export const EDITABLE_KEYS: Record<string, (v: unknown) => boolean> = {
   "auto-start": isBool,
   "check-agent-calls": (v) => Number.isInteger(v) && (v as number) >= 0,
@@ -168,12 +171,23 @@ export const EDITABLE_KEYS: Record<string, (v: unknown) => boolean> = {
   "check-output": isBool,
   "topic-recommend": isBool,
   "policy-priority": (v) => v === "nunchi" || v === "ponytail",
+  "external-address": isText(300), // 서버는 읽지 않는다 — 훅·MCP가 다음 연결부터 그 주소로 간다
+};
+export const SERVER_KEYS: Record<string, (v: unknown) => boolean> = {
+  path: isText(500),
+  port: isPort,
 };
 
 /** 프로젝트 .claude/nunchi.json의 키 하나를 쓰거나(value) 지운다(undefined — 플러그인 설정·기본값으로 돌아간다).
  *  다른 키는 그대로 둔다. 파일이 있는데 해석되지 않으면 덮어쓰지 않고 거부한다 */
-export function patchProjectConfig(projectDir: string, key: string, value: unknown): void {
-  const check = EDITABLE_KEYS[key];
+export function patchProjectConfig(
+  projectDir: string,
+  key: string,
+  value: unknown,
+  keys: Record<string, (v: unknown) => boolean> = EDITABLE_KEYS
+): void {
+  // hasOwn: "constructor" 같은 상속 속성이 검사 함수로 통하지 않게
+  const check = Object.hasOwn(keys, key) ? keys[key] : undefined;
   if (!check) throw new Error(`바꿀 수 없는 설정: ${key}`);
   if (value !== undefined && !check(value)) throw new Error(`잘못된 값: ${key} = ${JSON.stringify(value)}`);
   const p = join(projectDir, ".claude", "nunchi.json");
