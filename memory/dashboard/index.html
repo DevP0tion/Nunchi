@@ -224,7 +224,7 @@
       <p id="st-lock-error" class="form-error" role="alert" hidden></p>
     </form>
     <div id="st-body" hidden>
-    <p class="ws-hint">이 프로젝트의 <span class="path">.claude/nunchi.json</span>에 바로 저장합니다. 종료 점검·주제 권장은 다음 훅 실행부터, 자동 시작·우선 정책은 다음 세션부터 반영됩니다.</p>
+    <p class="ws-hint">이 프로젝트의 <span class="path">.claude/nunchi.json</span>에 바로 저장합니다. 종료 점검·주제 권장은 다음 훅 실행부터, 우선 정책은 다음 세션부터, 자동 시작은 다음에 서버를 띄울 때부터 반영됩니다.</p>
     <p id="st-error" class="form-error" role="alert" hidden></p>
     <div id="st-groups"></div>
     <form id="st-srv-form">
@@ -1288,7 +1288,7 @@
         { key: "check-output", type: "bool", label: "점검 결과를 글로 답하기", desc: "끄면(기본) 기록·갱신 도구만 호출하고 결과를 글로 쓰지 않게 지시합니다." },
       ] },
       { group: "세션", items: [
-        { key: "auto-start", type: "bool", label: "memory server 자동 시작", desc: "세션을 시작할 때 memory server를 띄웁니다. 끄면 다음 세션부터 이 대시보드도 뜨지 않으니, 다시 켜려면 nunchi.json을 직접 고치세요." },
+        { key: "auto-start", type: "bool", label: "memory server 자동 시작", desc: "세션을 시작할 때와 nunchi 도구를 부를 때 memory server가 없으면 띄웁니다. 끄면 이 서버가 종료된 뒤로는 기록 자동 불러오기, nunchi 도구, 이 대시보드가 모두 동작하지 않으니, 다시 켜려면 nunchi.json을 직접 고치세요. 외부 서버를 지정했으면 이 설정은 쓰이지 않습니다." },
         { key: "topic-recommend", type: "bool", label: "주제 권장 질문", desc: "세션의 첫 작업 요청에 맞는 주제를 권하고 사용자에게 묻습니다." },
         { key: "policy-priority", type: "choice", label: "ponytail과 판단이 엇갈릴 때", desc: "ponytail이 켜져 있을 때 작업 강도 판단이 충돌하면 따를 쪽입니다.",
           options: [["", "미결정 — 첫 충돌 때 묻기"], ["nunchi", "nunchi (보정 DB)"], ["ponytail", "ponytail"]] },

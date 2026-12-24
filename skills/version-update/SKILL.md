@@ -23,7 +23,7 @@ dev → main → codex-support 순서로 동기화하고 로컬 플러그인 캐
 
 숫자 버전은 올리지 않는다. 마지막으로 정한 숫자 버전 뒤에 `-d1`, `-d2`…를 붙여 구분만 한다(예: `0.16.0` → `0.16.0-d1` → `0.16.0-d2`). 숫자 버전은 main에 배포할 때 아래 기준으로 정하고 접미사를 뗀다.
 
-접미사 변경 → `bun run build` → `bun test` → 커밋(`chore: v0.16.0-d1 — 요약`) → dev 푸시 → `claude plugin marketplace update nunchi-dev` → `claude plugin update nunchi@nunchi-dev` → 구버전 memory server 종료 → `/reload-plugins`.
+접미사 변경 → `bun run build` → `bun test` → 커밋(`chore: v0.16.0-d1 — 요약`) → dev 푸시 → `claude plugin marketplace update nunchi-dev` → `claude plugin update nunchi@nunchi-dev` → 구버전 memory server 종료 → 열려 있던 세션 다시 시작(아래 절차 7·8번).
 
 ## 절차
 
@@ -43,6 +43,7 @@ dev → main → codex-support 순서로 동기화하고 로컬 플러그인 캐
    ```
 6. **플러그인 갱신** — `claude plugin marketplace update devp0tion` 후 `claude plugin update nunchi@devp0tion`. plain `nunchi`는 not found.
 7. **구버전 서버 종료** — 갱신 후에도 구버전 캐시 경로의 memory server가 살아 있다. `mem:shutdown` 소켓 이벤트로 정상 종료(DB 닫힘, 포트 41720 닫힘 확인). 같은 세션에서 nunchi MCP 도구를 다시 쓰면 구버전 서버가 재스폰되므로 사용 후 재종료한다.
+8. **열려 있던 세션 다시 시작** — 사용자에게 부탁한다(앱을 종료하면 이 작업을 하는 세션도 끝난다). 열려 있던 세션의 MCP 서버는 갱신한 뒤에도 구버전이다. 터미널의 Claude Code는 세션마다 `/reload-plugins`로 바꾼다. 데스크톱 앱에서는 이 명령이 플러그인 MCP 서버를 바꾸지 않으므로 앱을 완전히 종료했다가 다시 연다. 새 버전의 MCP도 이미 떠 있는 구버전 서버에 그대로 연결하므로, 그사이 다시 뜬 구버전 서버가 있으면 종료한다(nunchi 터미널 창을 닫으면 된다).
 
 ## 문제 해결
 

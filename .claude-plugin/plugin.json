@@ -21,7 +21,7 @@
   "userConfig": {
     "auto_start": {
       "title": "Auto Start",
-      "description": "true면 SessionStart 시 memory server 자동 시작",
+      "description": "true면 memory server 자동 시작 (세션을 시작할 때와, 서버가 없는데 nunchi 도구를 부를 때). false면 띄우지 않으며, 서버가 없으면 기록 자동 불러오기와 nunchi 도구가 동작하지 않는다",
       "type": "string",
       "required": false,
       "default": "true"
