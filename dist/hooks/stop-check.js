@@ -325,8 +325,9 @@ state.count += 1;
 var commit = cfg["check-on-commit"] && state.commit;
 var work = commit || state.edits + state.agents * AGENT_EDITS >= EDIT_THRESHOLD;
 var pending = Object.keys(state.injected).filter((id) => !state.updated.includes(+id));
+var recheck = pending.length > 0 && !state.calRec;
 var periodic = state.count >= CHECK_EVERY;
-var block = work && (!state.taskRec || pending.length > 0) || periodic && !state.taskRec && !state.calRec;
+var block = work && (!state.taskRec || recheck) || periodic && !state.taskRec && !state.calRec;
 var reason = "";
 if (block) {
   const trigger = commit ? "\uCEE4\uBC0B\xB7\uD478\uC2DC \uB4A4" : work ? `\uD3B8\uC9D1 ${state.edits}\uD68C` + (state.agents ? `\xB7\uC11C\uBE0C\uC5D0\uC774\uC804\uD2B8 ${state.agents}\uD68C` : "") : `${CHECK_EVERY}\uD134`;
@@ -342,7 +343,7 @@ if (block) {
   const end = cfg["check-output"] ? `\uD574\uB2F9\uD558\uB294 \uAC83\uC774 \uC5C6\uC73C\uBA74 "\uBCF4\uC815\xB7\uC791\uC5C5 \uD2B9\uC774\uC0AC\uD56D \uC5C6\uC74C" \uD55C \uC904\uB9CC \uB2F5\uD558\uACE0 \uC885\uB8CC\uD560 \uAC83.` : `\uC810\uAC80 \uACB0\uACFC\uB294 \uAE00\uB85C \uB2F5\uD558\uC9C0 \uC54A\uB294\uB2E4 \u2014 \uD574\uB2F9\uD558\uB294 \uAC83\uC774 \uC788\uC73C\uBA74 \uAE30\uB85D\xB7\uAC31\uC2E0 \uB3C4\uAD6C\uB9CC \uD638\uCD9C\uD558\uACE0, \uC5C6\uC73C\uBA74 \uC544\uBB34\uAC83\uB3C4 \uC4F0\uC9C0 \uC54A\uACE0 \uC885\uB8CC\uD560 \uAC83.`;
   reason = `[nunchi] \uC810\uAC80(${trigger}): ${ask.join(" ")} ${end}`;
 }
-if (block || periodic || state.taskRec && !pending.length)
+if (block || periodic || state.taskRec && !recheck)
   state = { ...state, ...interval() };
 if (periodic) {
   try {

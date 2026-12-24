@@ -347,17 +347,33 @@ test(
       stop = session();
       expect(await stop(commit)).toContain("글로 답하지 않는다");
       rmSync(join(dir, ".claude"), { recursive: true });
-      // 주입된 보정 항목은 지목해서 묻는다 — 작업 기록이 있어도 따로 판정
+      // 주입된 보정 항목은 지목해서 묻는다 — 갱신한 항목은 뺀다
+      const injected = injectedLine("- (#6) [재발 방지·신뢰도1] [릴리스]: r (근거: e)\n- [주제] (#12) [환경 특이사항·신뢰도2] [git]: r (근거: e)");
+      const confirm12 = toolUseLine(UPD, { id: 12, action: "confirm" });
+      const taskRec = toolUseLine(REC, { section: "task" });
       stop = session();
-      const r5 = await stop(injectedLine("- (#6) [재발 방지·신뢰도1] [릴리스]: r (근거: e)\n- [주제] (#12) [환경 특이사항·신뢰도2] [git]: r (근거: e)"),
-        toolUseLine(UPD, { id: 12, action: "confirm" }), toolUseLine(REC, { section: "task" }), commit);
+      const r5 = await stop(injected, confirm12, commit);
       expect(r5).toContain("(D) 이번 구간에 자동 주입된 항목: #6(재발 방지) —");
       expect(r5).not.toContain("#12");
-      expect(r5).not.toContain("(B)");
+      // 작업 기록이 있어도 보정 기록이 없으면 판단 어긋남과 함께 묻는다 — 작업 신호가 없는 턴에는 묻지 않고 구간도 열어 둔다
+      const injected6 = injectedLine("- (#6) [재발 방지·신뢰도1] [릴리스]: r (근거: e)");
+      stop = session();
+      expect(await stop(injected6, taskRec)).toBe("");
+      const r6 = await stop(commit);
+      expect(r6).toContain("(A)");
+      expect(r6).toContain("(D)");
+      expect(r6).not.toContain("(B)");
+      // 둘 다 있으면 주입 항목 재확인만 남는다 — 점검하지 않고 구간을 닫는다 (닫지 않으면 다음 작업이 이미 기록된 것으로 통과한다)
+      stop = session();
+      expect(await stop(injected, toolUseLine(REC, { section: "env" }), taskRec, commit)).toBe("");
+      stop = session();
+      expect(await stop(injected, confirm12, taskRec, commit)).toBe("");
+      const r7 = await stop(commit);
+      expect(r7).toContain("(B)");
+      expect(r7).not.toContain("(D)");
       // 주입된 항목을 모두 갱신했으면 통과
       stop = session();
-      expect(await stop(injectedLine("- (#6) [재발 방지·신뢰도1] [릴리스]: r (근거: e)"),
-        toolUseLine(UPD, { id: 6, action: "confirm" }), toolUseLine(REC, { section: "task" }), commit)).toBe("");
+      expect(await stop(injected6, toolUseLine(UPD, { id: 6, action: "confirm" }), taskRec, commit)).toBe("");
       // 지난 구간에 주입된 작업 기록 id의 재확인도 작업 기록으로 센다
       stop = session();
       expect(await stop(injectedLine("- (#10) [작업 기록·미검증] [릴리스: 배포]: r (근거: e)"), commit)).toContain("(B)");

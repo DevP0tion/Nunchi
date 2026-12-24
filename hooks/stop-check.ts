@@ -2,7 +2,7 @@
 // nunchi Stop hook (Bun)
 // 매 응답 종료 시 이 세션 transcript의 새 줄만 읽어 구간 상태를 쌓고, 아래 중 하나면 점검을 강제한다 (decision: block).
 //  (a) 작업 신호(커밋·푸시 또는 편집 EDIT_THRESHOLD회)가 있는데 작업 기록이 없다
-//  (b) 작업 신호가 있는데, 자동 주입된 보정 항목 중 갱신(confirm·edit·reverse)이 없는 것이 있다
+//  (b) 작업 신호와 자동 주입된 보정 항목이 있는데, 작업 기록 외의 기록·갱신이 없다
 //  (c) CHECK_EVERY턴 동안 기록이 하나도 없다
 // .claude/nunchi.json: check-on-commit=false면 커밋·푸시를 작업 신호에서 빼고, check-output=true가 아니면(기본) 결과를 글로 답하지 말라고 지시한다.
 // 훅은 모델의 답을 숨길 수 없다(suppressOutput은 효과 없음) — check-output은 문구의 지시만 바꾼다.
@@ -167,8 +167,10 @@ state.count += 1;
 const commit = cfg["check-on-commit"] && state.commit;
 const work = commit || state.edits + state.agents * AGENT_EDITS >= EDIT_THRESHOLD;
 const pending = Object.keys(state.injected).filter((id) => !state.updated.includes(+id));
+// 주입 항목 재확인만 묻는 점검은 띄우지 않는다 — 실제로 뜬 5회가 모두 기록·갱신 없이 끝났다
+const recheck = pending.length > 0 && !state.calRec;
 const periodic = state.count >= CHECK_EVERY;
-const block = (work && (!state.taskRec || pending.length > 0)) || (periodic && !state.taskRec && !state.calRec);
+const block = (work && (!state.taskRec || recheck)) || (periodic && !state.taskRec && !state.calRec);
 
 let reason = "";
 if (block) {
@@ -200,8 +202,8 @@ if (block) {
   reason = `[nunchi] 점검(${trigger}): ${ask.join(" ")} ${end}`;
 }
 
-// 구간을 닫는다: 점검이 떴거나, 턴 수가 찼거나, 작업 기록이 남았고 물을 주입 항목도 없다
-if (block || periodic || (state.taskRec && !pending.length)) state = { ...state, ...interval() };
+// 구간을 닫는다: 점검이 떴거나, 턴 수가 찼거나, 작업 기록이 남았고 더 물을 것이 없다
+if (block || periodic || (state.taskRec && !recheck)) state = { ...state, ...interval() };
 
 if (periodic) {
   // 끝난 세션의 상태 파일 정리 — 턴 수가 찬 턴에만 (매 턴 디렉터리를 훑지 않는다)
