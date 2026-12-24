@@ -122,7 +122,8 @@ export function allowOrigin({ origin, host }: { origin?: string; host?: string }
 }
 
 if (import.meta.main) {
-  const projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  // 인자가 먼저다 — wt 탭의 환경 변수는 다른 프로젝트의 것일 수 있다 (spawn.ts). 나머지 둘은 직접 실행할 때 쓴다
+  const projectDir = process.argv[2] || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const { dbPath, configPath, port, memoryConfig } = initMemory(projectDir);
   const pluginCfg = loadConfig(projectDir); // calibration.md 임포트 경로(path) 해석용
   // 보강 모델·공급자 — memory-config.json에서 기동 시 1회 로드. 변경은 memory server 재시작 후 반영

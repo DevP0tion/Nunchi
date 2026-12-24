@@ -16255,7 +16255,7 @@ var require_package = __commonJS(function(exports, module) {
 
 // node_modules/socket.io/dist/index.js
 var require_dist2 = __commonJS(function(exports, module) {
-  var __dirname = "C:\\Users\\Potion\\Desktop\\Claude\\workspace\\Nimbalyst\\Nunchi\\node_modules\\socket.io\\dist";
+  var __dirname = "C:\\Users\\Potion\\Desktop\\Claude\\workspace\\Nimbalyst\\Nunchi\\.claude\\worktrees\\stoic-jang-b5c8e1\\node_modules\\socket.io\\dist";
   var __createBinding = exports && exports.__createBinding || (Object.create ? function(o, m, k, k2) {
     if (k2 === undefined)
       k2 = k;
@@ -17000,21 +17000,20 @@ var init_memory_config = __esm(() => {
 import { spawn } from "child_process";
 import { basename, join as join4 } from "path";
 function spawnServer(projectDir) {
-  const env = { ...process.env, CLAUDE_PROJECT_DIR: projectDir };
   if (process.platform === "win32" && process.env.NUNCHI_NO_WINDOW !== "1") {
     const title = `Nunchi [${basename(projectDir)}]`;
     if (Bun.which("wt") && !`${title}${projectDir}${SERVER_PATH}`.includes(";")) {
-      spawn("wt", ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH], { env, detached: true, stdio: "ignore" }).unref();
+      spawn("wt", ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH, projectDir], { detached: true, stdio: "ignore" }).unref();
     } else {
-      spawn("cmd", ["/d", "/s", "/c", `"start "${title}" bun "${SERVER_PATH}""`], {
-        env,
+      const dir = projectDir.replace(/\\$/, "\\\\");
+      spawn("cmd", ["/d", "/s", "/c", `"start "${title}" bun "${SERVER_PATH}" "${dir}""`], {
         detached: true,
         stdio: "ignore",
         windowsVerbatimArguments: true
       }).unref();
     }
   } else {
-    spawn("bun", [SERVER_PATH], { env, detached: true, stdio: "ignore" }).unref();
+    spawn("bun", [SERVER_PATH, projectDir], { detached: true, stdio: "ignore" }).unref();
   }
 }
 var SERVER_PATH;
@@ -18235,7 +18234,7 @@ function allowOrigin({ origin, host }, port, open) {
   return open && (origin === `http://${host}` || origin === `https://${host}`);
 }
 if (import.meta.main) {
-  const projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  const projectDir = process.argv[2] || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const { dbPath, configPath, port, memoryConfig } = initMemory(projectDir);
   const pluginCfg = loadConfig(projectDir);
   const model = memoryConfig.model;
