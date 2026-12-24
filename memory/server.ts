@@ -122,7 +122,8 @@ export function allowOrigin({ origin, host }: { origin?: string; host?: string }
 }
 
 if (import.meta.main) {
-  const projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  // 인자가 먼저다 — wt 탭의 환경 변수는 다른 프로젝트의 것일 수 있다 (spawn.ts). 나머지 둘은 직접 실행할 때 쓴다
+  const projectDir = process.argv[2] || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const { dbPath, configPath, port, memoryConfig } = initMemory(projectDir);
   const pluginCfg = loadConfig(projectDir); // calibration.md 임포트 경로(path) 해석용
   // 보강 모델·공급자 — memory-config.json에서 기동 시 1회 로드. 변경은 memory server 재시작 후 반영
@@ -682,10 +683,10 @@ if (import.meta.main) {
     const cfgState = () => {
       let file: Record<string, unknown> = {};
       try { file = JSON.parse(readFileSync(join(projectDir, ".claude", "nunchi.json"), "utf8").trim()) ?? {}; } catch { /* 없거나 손상 — 저장 때 cfg:set이 거부한다 */ }
-      const env = envConfig();
       const config = loadConfig(projectDir);
-      const source = Object.fromEntries(Object.keys(config).map((k) =>
-        [k, Object.hasOwn(file, k) ? "project" : Object.hasOwn(env, k) ? "env" : "default"]));
+      // 환경 변수가 있는지가 아니라 값으로 가린다 — MCP가 띄운 서버에는 정하지 않은 항목도 plugin.json의 default로 채워져 온다
+      const source = Object.fromEntries(Object.entries(config).map(([k, v]) =>
+        [k, Object.hasOwn(file, k) ? "project" : v === DEFAULTS[k as keyof typeof DEFAULTS] ? "default" : "env"]));
       // path·port는 실행 중인 서버가 실제로 쓰는 값을 함께 보낸다 (nunchi.json의 port가 없으면 memory-config.json의 port)
       // memory: 서버가 기동 때 읽은 memory-config.json (cfg:server로 바꾼다). token은 값을 보내지 않고 설정 여부만 — host 공개 시 노출 방지
       const memory = {

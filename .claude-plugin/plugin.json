@@ -8,7 +8,14 @@
   "mcpServers": {
     "nunchi": {
       "command": "bun",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/dist/mcp/server.js"]
+      "args": ["${CLAUDE_PLUGIN_ROOT}/dist/mcp/server.js"],
+      "env": {
+        "CLAUDE_PLUGIN_OPTION_AUTO_START": "${user_config.auto_start}",
+        "CLAUDE_PLUGIN_OPTION_PATH": "${user_config.path}",
+        "CLAUDE_PLUGIN_OPTION_PORT": "${user_config.port}",
+        "CLAUDE_PLUGIN_OPTION_EXTERNAL_ADDRESS": "${user_config.external_address}",
+        "CLAUDE_PLUGIN_OPTION_POLICY_PRIORITY": "${user_config.policy_priority}"
+      }
     }
   },
   "userConfig": {

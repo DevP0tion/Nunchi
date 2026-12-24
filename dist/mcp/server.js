@@ -10851,21 +10851,20 @@ var init_memory_config = __esm(() => {
 import { spawn } from "child_process";
 import { basename, join as join3 } from "path";
 function spawnServer(projectDir) {
-  const env = { ...process.env, CLAUDE_PROJECT_DIR: projectDir };
   if (process.platform === "win32" && process.env.NUNCHI_NO_WINDOW !== "1") {
     const title = `Nunchi [${basename(projectDir)}]`;
     if (Bun.which("wt") && !`${title}${projectDir}${SERVER_PATH}`.includes(";")) {
-      spawn("wt", ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH], { env, detached: true, stdio: "ignore" }).unref();
+      spawn("wt", ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH, projectDir], { detached: true, stdio: "ignore" }).unref();
     } else {
-      spawn("cmd", ["/d", "/s", "/c", `"start "${title}" bun "${SERVER_PATH}""`], {
-        env,
+      const dir = projectDir.replace(/\\$/, "\\\\");
+      spawn("cmd", ["/d", "/s", "/c", `"start "${title}" bun "${SERVER_PATH}" "${dir}""`], {
         detached: true,
         stdio: "ignore",
         windowsVerbatimArguments: true
       }).unref();
     }
   } else {
-    spawn("bun", [SERVER_PATH], { env, detached: true, stdio: "ignore" }).unref();
+    spawn("bun", [SERVER_PATH, projectDir], { detached: true, stdio: "ignore" }).unref();
   }
 }
 var SERVER_PATH;

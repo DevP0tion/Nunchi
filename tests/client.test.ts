@@ -1,6 +1,7 @@
 // bun test tests/client.test.ts
-// 핸드셰이크(프로젝트 소유 검증)와 포트 재할당 검증. 실제 서버를 스폰하는 통합 테스트.
-import { expect, test } from "bun:test";
+// 핸드셰이크(프로젝트 소유 검증)와 포트 재할당, 서버 스폰 검증. 실제 서버를 스폰하는 통합 테스트.
+import { expect, spyOn, test } from "bun:test";
+import * as childProcess from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,6 +37,41 @@ test("sameProject: Windows는 대소문자 무시", () => {
   }
   expect(sameProject("C:\\proj-a", "C:\\proj-b")).toBe(false);
 });
+
+// 여러 세션이 함께 시작하면 Windows Terminal은 새 탭에 다른 호출의 환경 변수를 넣는다.
+// 탭·창을 열지 않고 그 안에서 돌 명령만, 다른 프로젝트의 환경 변수로 실행해 재현한다
+test.each([
+  // [경로, 폴더 이름, NUNCHI_NO_WINDOW, 폴더 경로 끝에 붙일 문자]
+  ["detached", "nunchi bg ", "1", ""],
+  ["wt 탭", "nunchi 탭 ", "", ""],
+  ["cmd start 창", "nunchi; 창 ", "", "\\"], // ';'가 있으면 wt를 쓰지 않는다. "\"로 끝나는 경로는 드라이브 루트(D:\)를 대신한다
+].filter(([via]) => via === "detached" || process.platform === "win32"))(
+  "spawnServer (%s): 다른 프로젝트의 CLAUDE_PROJECT_DIR로 실행돼도 넘긴 프로젝트의 서버가 뜬다",
+  async (_via, prefix, noWindow, tail) => {
+    const other = mkdtempSync(join(tmpdir(), "nunchi-other-"));
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    await assignFreePort(other);
+    await assignFreePort(dir);
+    const spawn = childProcess.spawn;
+    const terminal = spyOn(childProcess, "spawn").mockImplementation(((cmd: string, args: string[], opts: object) => {
+      const o = { ...opts, env: { ...process.env, CLAUDE_PROJECT_DIR: other }, detached: false, windowsHide: true };
+      if (cmd !== "wt") return spawn(cmd, args.map((a) => a.replace('" bun "', '" /b bun "')), o); // /b: 새 창 없이
+      // wt는 명령을 한 줄로 다시 잇는다 — 공백이 든 인자만 따옴표로 감싼다
+      const line = args.slice(args.indexOf("bun") + 1).map((a) => (a.includes(" ") ? `"${a}"` : a));
+      return spawn("bun", line, { ...o, windowsVerbatimArguments: true });
+    }) as never);
+    process.env.NUNCHI_NO_WINDOW = noWindow;
+    try {
+      const mem = await connectMemory(dir + tail); // 접속할 때 mem:info로 서버의 프로젝트를 확인한다
+      await mem.shutdown();
+    } finally {
+      process.env.NUNCHI_NO_WINDOW = "1";
+      terminal.mockRestore();
+      await cleanup(other, dir);
+    }
+  },
+  20000
+);
 
 test(
   // v0.8.0부터 mem:doc은 파일을 직접 읽지 않고 DB에서 렌더링한다
