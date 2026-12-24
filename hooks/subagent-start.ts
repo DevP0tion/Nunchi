@@ -6,8 +6,8 @@ import { hookProjectDir, loadConfig, readStdinJson, resolveDocDir, type MemoryEn
 import { formatCoreBlock, formatTopicsBlock, sessionIdLine } from "./topic.ts";
 import { writeDelivered } from "../memory/session-state.ts";
 
-const projectDir = hookProjectDir();
 const input = await readStdinJson();
+const projectDir = hookProjectDir(input);
 const sid = input.session_id;
 const docDir = () => resolveDocDir(projectDir, loadConfig(projectDir));
 

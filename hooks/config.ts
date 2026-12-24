@@ -97,11 +97,14 @@ export async function readStdinJson(): Promise<HookInput> {
   }
 }
 
-/** 훅 공통 프로젝트 루트. Claude Code는 모든 훅 명령에 CLAUDE_PROJECT_DIR을 넘긴다 — 없으면
- *  다른 harness가 ~/.claude의 플러그인 훅을 빌려 실행한 것이므로, 보정 DB가 외부 모델 요청에
- *  실리지 않도록 아무것도 출력하지 않고 종료한다 */
-export function hookProjectDir(): string {
-  const dir = process.env.CLAUDE_PROJECT_DIR;
+/** 훅 공통 프로젝트 루트. Claude Code는 모든 훅 명령에 CLAUDE_PROJECT_DIR을 넘긴다. Codex는 넘기지 않으므로
+ *  stdin의 cwd를 쓴다 — PLUGIN_ROOT는 다른 harness(VS Code 등)도 넘기므로 이 사본이 Codex용 배포본인지도 본다.
+ *  도구 이벤트의 cwd는 그 도구를 실행한 폴더라서, 세션 폴더에서 실행되는 훅 프로세스의 작업 폴더를 대신 쓴다.
+ *  Claude Code도 Codex도 아니면 다른 harness가 ~/.claude의 플러그인 훅을 빌려 실행한 것이므로, 보정 DB가 외부
+ *  모델 요청에 실리지 않도록 아무것도 출력하지 않고 종료한다 */
+export function hookProjectDir(input: HookInput): string {
+  const codex = process.env.PLUGIN_ROOT && existsSync(join(PLUGIN_ROOT, ".codex-plugin"));
+  const dir = process.env.CLAUDE_PROJECT_DIR || (codex && (input.tool_name ? process.cwd() : input.cwd));
   if (!dir) process.exit(0);
   return dir;
 }

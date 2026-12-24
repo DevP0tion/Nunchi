@@ -16255,7 +16255,7 @@ var require_package = __commonJS(function(exports, module) {
 
 // node_modules/socket.io/dist/index.js
 var require_dist2 = __commonJS(function(exports, module) {
-  var __dirname = "C:\\Users\\Potion\\Desktop\\Claude\\workspace\\Nimbalyst\\Nunchi\\node_modules\\socket.io\\dist";
+  var __dirname = "C:\\Users\\Potion\\Desktop\\Claude\\workspace\\Nimbalyst\\Nunchi\\.claude\\worktrees\\heuristic-maxwell-87be84\\node_modules\\socket.io\\dist";
   var __createBinding = exports && exports.__createBinding || (Object.create ? function(o, m, k, k2) {
     if (k2 === undefined)
       k2 = k;
@@ -16702,8 +16702,9 @@ async function readStdinJson() {
     return {};
   }
 }
-function hookProjectDir() {
-  const dir = process.env.CLAUDE_PROJECT_DIR;
+function hookProjectDir(input) {
+  const codex = process.env.PLUGIN_ROOT && existsSync(join(PLUGIN_ROOT, ".codex-plugin"));
+  const dir = process.env.CLAUDE_PROJECT_DIR || codex && (input.tool_name ? process.cwd() : input.cwd);
   if (!dir)
     process.exit(0);
   return dir;
@@ -16862,6 +16863,8 @@ var init_codex_provider = __esm(() => {
       "codex",
       "exec",
       "--skip-git-repo-check",
+      "--disable",
+      "plugins",
       "--model",
       model,
       "--output-last-message",

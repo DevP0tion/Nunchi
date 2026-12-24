@@ -9,8 +9,8 @@ import { formatRecommendBlock, formatTopicsBlock } from "./topic.ts";
 import { readDelivered, readInjected, writeDelivered, writeInjected } from "../memory/session-state.ts";
 import { promptTokens, skipsSearch, stripHandoff } from "../memory/tokens.ts";
 
-const projectDir = hookProjectDir();
 const input = await readStdinJson();
+const projectDir = hookProjectDir(input);
 const raw = String(input.prompt ?? input.user_input ?? "");
 // 다른 세션의 handback은 사용자 입력이 아니다
 if (/^\s*Another Claude session/.test(raw)) process.exit(0);

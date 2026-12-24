@@ -1,7 +1,7 @@
 // bun test tests/hooks.test.ts
 // 훅 4종 스모크: stdin에 hook JSON을 넣고 stdout을 검증한다. 실서버를 시드해서 사용.
 import { expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -258,6 +258,68 @@ test(
     } finally {
       await mem.shutdown();
       await rmProject(dir);
+    }
+  },
+  30000
+);
+
+test(
+  "훅 공통: Codex용 배포본은 CLAUDE_PROJECT_DIR 없이도 세션 폴더로 동작, 같은 환경 변수를 받은 Claude Code용 배포본은 무출력",
+  async () => {
+    const { dir, mem } = await seeded();
+    // 설치본처럼 dist를 실행한다 — 두 배포본은 매니페스트 폴더로 구분된다 (codex-support 브랜치에는 .claude-plugin이 없다)
+    const root = mkdtempSync(join(tmpdir(), "nunchi-hook-codex-"));
+    cpSync(fileURLToPath(new URL("../dist/hooks", import.meta.url)), join(root, "dist", "hooks"), { recursive: true });
+    mkdirSync(join(root, ".claude-plugin"));
+    // Codex가 플러그인 훅에 넘기는 변수 전부 — 프로젝트 폴더를 알려 주는 변수는 없다
+    const env: Record<string, string | undefined> = {
+      ...process.env, NUNCHI_CHECK_EVERY: "2",
+      PLUGIN_ROOT: root, PLUGIN_DATA: root, CLAUDE_PLUGIN_ROOT: root, CLAUDE_PLUGIN_DATA: root,
+    };
+    delete env.CLAUDE_PROJECT_DIR;
+    const sid = `c${Date.now()}`;
+    // 세션 폴더(dir)는 stdin의 cwd로 받는다. 도구 이벤트만 cwd가 그 도구를 실행한 폴더라서, 훅 프로세스의 작업 폴더가 세션 폴더다
+    const run = async (name: string, input: { tool_name?: string } & Record<string, unknown> = {}) => {
+      const [at, cwd] = input.tool_name ? [dir, root] : [root, dir];
+      const proc = Bun.spawn(["bun", join(root, "dist", "hooks", name)], {
+        cwd: at, env, stdout: "pipe", stderr: "ignore",
+        stdin: new TextEncoder().encode(JSON.stringify({ session_id: sid, cwd, ...input })),
+      });
+      const out = await new Response(proc.stdout).text();
+      await proc.exited;
+      return out;
+    };
+    // post-tool-use가 먼저 — user-prompt-submit이 주제 변경을 알리고 나면 알릴 것이 없다. stop-check는 2턴째에 점검한다
+    const runAll = async () => ({
+      tool: await run("post-tool-use.js", { tool_name: "Bash" }),
+      start: await run("session-start.js", { source: "startup" }),
+      prompt: await run("user-prompt-submit.js", { prompt: "일회성 스크립트에도 테스트가 필요할까?" }),
+      sub: await run("subagent-start.js", { agent_id: "a1", agent_type: "worker" }),
+      stop: (await run("stop-check.js")) + (await run("stop-check.js")),
+      end: await run("session-end.js", { reason: "other" }),
+    });
+    const rev = async () => (await mem.sessionState(sid)).rev;
+    try {
+      await setTopic(mem, sid, await mem.createTopic({ name: "배포 주제" }));
+      expect(await runAll()).toEqual({ tool: "", start: "", prompt: "", sub: "", stop: "", end: "" });
+      expect(await rev()).toBe(1); // 세션 행도 그대로다
+
+      renameSync(join(root, ".claude-plugin"), join(root, ".codex-plugin"));
+      const out = await runAll();
+      expect(ctxOf(out.tool)).toContain("현재 주제: 배포 주제");
+      expect(ctxOf(out.start)).toContain("[배포: 게이트]");
+      expect(ctxOf(out.prompt)).toContain("일회성 스크립트 테스트 생략 가능");
+      expect(ctxOf(out.sub)).toContain("[배포: 게이트]");
+      expect(JSON.parse(out.stop).decision).toBe("block");
+      expect([out.end, await rev()]).toEqual(["", 0]); // session-end는 출력 없이 세션 행을 지운다
+
+      // Codex용 배포본이라도 플러그인 훅으로 실행된 것이 아니면 무출력
+      delete env.PLUGIN_ROOT;
+      expect(await run("session-start.js", { source: "startup" })).toBe("");
+    } finally {
+      await mem.shutdown();
+      await rmProject(dir);
+      rmSync(root, { recursive: true, force: true });
     }
   },
   30000

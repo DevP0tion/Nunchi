@@ -72,8 +72,9 @@ async function readStdinJson() {
     return {};
   }
 }
-function hookProjectDir() {
-  const dir = process.env.CLAUDE_PROJECT_DIR;
+function hookProjectDir(input) {
+  const codex = process.env.PLUGIN_ROOT && existsSync(join(PLUGIN_ROOT, ".codex-plugin"));
+  const dir = process.env.CLAUDE_PROJECT_DIR || codex && (input.tool_name ? process.cwd() : input.cwd);
   if (!dir)
     process.exit(0);
   return dir;
@@ -472,8 +473,8 @@ var COMMIT_NOTICE = [
   "- \uC790\uB3D9 \uC8FC\uC785\uB41C \uBCF4\uC815 \uD56D\uBAA9 \uC911 \uC2E4\uC81C\uB85C \uC801\uC6A9\uD55C \uAC83: nunchi_update(confirm\xB7edit\xB7reverse)"
 ].join(`
 `);
-var projectDir = hookProjectDir();
 var input = await readStdinJson();
+var projectDir = hookProjectDir(input);
 var sid = input.session_id;
 if (!sid)
   process.exit(0);

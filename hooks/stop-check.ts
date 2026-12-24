@@ -15,7 +15,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { hookProjectDir, isCommit, loadConfig, readStdinJson } from "./config.ts";
 
-const projectDir = hookProjectDir(); // Claude Code 밖(다른 harness)이면 점검하지 않고 종료
+const input = await readStdinJson();
+const projectDir = hookProjectDir(input); // Claude Code·Codex 밖(다른 harness)이면 점검하지 않고 종료
 
 const CHECK_EVERY = Math.max(
   2,
@@ -29,8 +30,6 @@ const cfg = loadConfig(projectDir);
 const AGENT_CALLS = cfg["check-agent-calls"];
 const AGENT_EDITS = AGENT_CALLS ? EDIT_THRESHOLD / AGENT_CALLS : 0;
 const STATE_TTL_MS = 7 * 86400_000;
-
-const input = await readStdinJson();
 
 const sessionId = String(input.session_id || "unknown").replace(/[^\w-]/g, "");
 const stateDir = join(tmpdir(), "nunchi");

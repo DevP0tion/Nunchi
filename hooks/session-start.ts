@@ -18,8 +18,8 @@ import {
 } from "./topic.ts";
 import { clearInjected, writeDelivered } from "../memory/session-state.ts";
 
-const projectDir = hookProjectDir();
 const input = await readStdinJson();
+const projectDir = hookProjectDir(input);
 const sid = input.session_id;
 const cfg = loadConfig(projectDir);
 const docDir = resolveDocDir(projectDir, cfg);

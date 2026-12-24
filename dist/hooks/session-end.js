@@ -72,8 +72,9 @@ async function readStdinJson() {
     return {};
   }
 }
-function hookProjectDir() {
-  const dir = process.env.CLAUDE_PROJECT_DIR;
+function hookProjectDir(input) {
+  const codex = process.env.PLUGIN_ROOT && existsSync(join(PLUGIN_ROOT, ".codex-plugin"));
+  const dir = process.env.CLAUDE_PROJECT_DIR || codex && (input.tool_name ? process.cwd() : input.cwd);
   if (!dir)
     process.exit(0);
   return dir;
@@ -4151,6 +4152,8 @@ var init_codex_provider = __esm(() => {
       "codex",
       "exec",
       "--skip-git-repo-check",
+      "--disable",
+      "plugins",
       "--model",
       model,
       "--output-last-message",
@@ -4521,8 +4524,9 @@ var init_client = __esm(() => {
 
 // hooks/session-end.ts
 init_config();
-var projectDir = hookProjectDir();
-var sid = (await readStdinJson()).session_id;
+var input = await readStdinJson();
+var projectDir = hookProjectDir(input);
+var sid = input.session_id;
 if (!sid)
   process.exit(0);
 try {

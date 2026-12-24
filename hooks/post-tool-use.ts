@@ -20,8 +20,8 @@ const COMMIT_NOTICE = [
   "- 자동 주입된 보정 항목 중 실제로 적용한 것: nunchi_update(confirm·edit·reverse)",
 ].join("\n");
 
-const projectDir = hookProjectDir();
 const input = await readStdinJson();
+const projectDir = hookProjectDir(input);
 const sid = input.session_id;
 if (!sid) process.exit(0);
 
