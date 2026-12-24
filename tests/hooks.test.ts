@@ -1133,6 +1133,46 @@ test("build ENTRIES에 신규 훅 포함, hooks.json 등록", async () => {
   expect(hooks.SessionEnd[0].hooks[0].command).toContain("dist/hooks/session-end.js");
 });
 
+test(
+  "hooks.json: 훅의 가장 긴 출력도 additionalContextLimit 안에 든다 (Codex는 넘으면 앞뒤만 남긴다)",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nunchi-hook-limit-"));
+    await assignFreePort(dir);
+    const mem = await connectMemory(dir);
+    const sid = `limit${Date.now()}`;
+    try {
+      // 글자당 바이트가 가장 많은 한글로 훅의 상한(8,000자)을 넉넉히 넘긴다 — 상한만 올리고 한도를 그대로 두면 실패한다.
+      // 한도 7,500토큰 = Claude Code의 훅 출력 상한 1만 자 × 3바이트 ÷ 4
+      const ko = (n: number) => "가".repeat(n);
+      for (let i = 0; i < 20; i++)
+        await mem.add({ section: "prevent", area: `[배포: ${i}]`, rule: ko(500), evidence: ko(200), confidence: 3 });
+      for (const section of ["env", "env", "env", "task", "task"] as const)
+        await mem.add({ section, area: "[드롭다운: 키보드]", rule: ko(3000), evidence: "2026-12-25 e" });
+      writeSessionState(docDirOf(dir), sid, { rev: 1, topic: { id: 1, name: "배포", description: ko(12000), folders: [], areas: [] } });
+      writeFileSync(join(dir, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "ponytail@x": true } }));
+      const out = {
+        SessionStart: await runHook("session-start.ts", dir, { source: "startup" }),
+        UserPromptSubmit: await runHook("user-prompt-submit.ts", dir, { prompt: "드롭다운 고쳐줘" }),
+        SubagentStart: await runHook("subagent-start.ts", dir, { agent_type: "x" }),
+        PostToolUse: await runHook("post-tool-use.ts", dir, { session_id: sid, tool_name: "Bash", tool_input: { command: "git commit -m x" } }),
+      };
+      const { hooks } = JSON.parse(await Bun.file(new URL("../hooks/hooks.json", import.meta.url)).text());
+      const bad = Object.entries(out).flatMap(([event, raw]) => {
+        const tokens = Math.ceil(Buffer.byteLength(ctxOf(raw)) / 4); // Codex가 어림하는 방법
+        const limit = hooks[event][0].hooks[0].additionalContextLimit;
+        // 기본 한도(2,500)도 넘지 못하는 출력이면 시드가 모자란 것이다
+        return tokens > 2500 && tokens <= limit ? [] : [`${event}: ${tokens}토큰, 한도 ${limit}`];
+      });
+      expect(bad).toEqual([]);
+    } finally {
+      rmSync(join(tmpdir(), "nunchi", `${sid}.noticed`), { force: true });
+      await mem.shutdown();
+      await rmProject(dir);
+    }
+  },
+  30000
+);
+
 // ── 주제 계층: 권장 블록·여러 주제 렌더링·기본 주제 ──
 const UNATTENDED =
   "사용자가 지켜보지 않는 실행이면 ask를 부르지 않고 1번 기존 주제를 nunchi_topic(set)으로 적용한 뒤 보고에 적는다. 기존 후보가 없으면 주제 없이 진행한다";
