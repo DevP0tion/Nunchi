@@ -4294,10 +4294,10 @@ import { basename, join as join4 } from "path";
 function spawnServer(projectDir) {
   if (process.platform === "win32" && process.env.NUNCHI_NO_WINDOW !== "1") {
     const title = `Nunchi [${basename(projectDir)}]`;
+    const dir = projectDir.replace(/\\$/, "/");
     if (Bun.which("wt") && !`${title}${projectDir}${SERVER_PATH}`.includes(";")) {
-      spawn("wt", ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH, projectDir], { detached: true, stdio: "ignore" }).unref();
+      spawn("wt", ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH, dir], { detached: true, stdio: "ignore" }).unref();
     } else {
-      const dir = projectDir.replace(/\\$/, "\\\\");
       spawn("cmd", ["/d", "/s", "/c", `"start "${title}" bun "${SERVER_PATH}" "${dir}""`], {
         detached: true,
         stdio: "ignore",

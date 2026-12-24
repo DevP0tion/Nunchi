@@ -44,6 +44,7 @@ test.each([
   // [경로, 폴더 이름, NUNCHI_NO_WINDOW, 폴더 경로 끝에 붙일 문자]
   ["detached", "nunchi bg ", "1", ""],
   ["wt 탭", "nunchi 탭 ", "", ""],
+  ["wt 탭, 끝이 \\", "nunchi 탭 ", "", "\\"], // 이름에 공백이 든 네트워크 공유의 최상위 폴더(\\NAS\Team Files\)를 대신한다
   ["cmd start 창", "nunchi; 창 ", "", "\\"], // ';'가 있으면 wt를 쓰지 않는다. "\"로 끝나는 경로는 드라이브 루트(D:\)를 대신한다
 ].filter(([via]) => via === "detached" || process.platform === "win32"))(
   "spawnServer (%s): 다른 프로젝트의 CLAUDE_PROJECT_DIR로 실행돼도 넘긴 프로젝트의 서버가 뜬다",

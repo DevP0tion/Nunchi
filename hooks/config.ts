@@ -29,7 +29,7 @@ export const PLUGIN_ROOT = fileURLToPath(new URL(BUNDLED ? "../../" : "../", imp
 export const VERSION = "0.16.0-d3";
 
 export interface NunchiConfig {
-  /** true면 SessionStart 시 memory server(server.ts) 자동 시작 */
+  /** true면 memory server(server.ts) 자동 시작 — SessionStart와, 서버가 없는데 MCP 도구를 부를 때 */
   "auto-start": boolean;
   /** 보정 DB(memory.db)가 저장될 폴더 (프로젝트 루트 기준 상대 또는 절대) */
   path: string;

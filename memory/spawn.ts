@@ -14,19 +14,19 @@ export function spawnServer(projectDir: string): void {
     // 터미널에서 실행 — 서버 생존이 눈에 보이고, 탭(창)을 닫으면 종료된다.
     // (백그라운드 detached는 세션 종료 후 orphan으로 남아 memory.db를 잠그는 문제가 있었다)
     const title = `Nunchi [${basename(projectDir)}]`;
+    // 끝의 "\"(D:\, \\NAS\Team Files\)는 닫는 따옴표를 이스케이프하므로 "/"로 바꾼다 — wt도 명령을 다시 이을 때 공백이 든 인자를 따옴표로만 감싼다
+    const dir = projectDir.replace(/\\$/, "/");
     // wt는 ';'를 명령 구분자로 해석한다 — 인자에 섞여 있으면 cmd start로 폴백
     if (Bun.which("wt") && !`${title}${projectDir}${SERVER_PATH}`.includes(";")) {
       // Windows Terminal: 이름이 'nunchi'인 창에 탭으로 모은다 (창이 없으면 그 이름으로 생성).
       // -d: 보강 CLI가 서버의 작업 폴더에서 실행되므로 탭의 작업 폴더도 프로젝트로 맞춘다
       spawn(
         "wt",
-        ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH, projectDir],
+        ["-w", "nunchi", "nt", "--title", title, "--suppressApplicationTitle", "-d", projectDir, "bun", SERVER_PATH, dir],
         { detached: true, stdio: "ignore" }
       ).unref();
     } else {
-      // cmd /s /c: 바깥 따옴표 한 겹을 벗기고 안쪽을 보존. start의 첫 따옴표 인자는 창 제목.
-      // 경로 끝의 "\"(드라이브 루트 D:\)는 닫는 따옴표를 이스케이프하므로 겹쳐 쓴다
-      const dir = projectDir.replace(/\\$/, "\\\\");
+      // cmd /s /c: 바깥 따옴표 한 겹을 벗기고 안쪽을 보존. start의 첫 따옴표 인자는 창 제목
       spawn("cmd", ["/d", "/s", "/c", `"start "${title}" bun "${SERVER_PATH}" "${dir}""`], {
         detached: true,
         stdio: "ignore",
