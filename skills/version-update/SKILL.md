@@ -19,6 +19,12 @@ dev → main → codex-support 순서로 동기화하고 로컬 플러그인 캐
 
 설치본은 소스가 아니라 `dist/` 번들을 실행한다 (hooks.json·plugin.json). `hooks/config.ts`의 `VERSION`도 번들(`dist/`)에 묶이므로 **범프 → 빌드 → dist 포함 커밋** 순서를 지킨다.
 
+## dev만 갱신할 때 (main 배포 없음)
+
+숫자 버전은 올리지 않는다. 마지막으로 정한 숫자 버전 뒤에 `-d1`, `-d2`…를 붙여 구분만 한다(예: `0.16.0` → `0.16.0-d1` → `0.16.0-d2`). 숫자 버전은 main에 배포할 때 아래 기준으로 정하고 접미사를 뗀다.
+
+접미사 변경 → `bun run build` → `bun test` → 커밋(`chore: v0.16.0-d1 — 요약`) → dev 푸시 → `claude plugin marketplace update nunchi-dev` → `claude plugin update nunchi@nunchi-dev` → 구버전 memory server 종료 → `/reload-plugins`.
+
 ## 절차
 
 1. **테스트** — dev에서 `bun test` 전체 통과 확인 (`tests/dist.test.ts`가 dist 최신 여부와 node_modules 없는 설치본 동작을 함께 검사).
