@@ -66,7 +66,7 @@ test(
     writeFileSync(join(dir, "memory-config.json"), JSON.stringify({ version: 1, model: "haiku" }));
     const db = new Database(join(dir, "memory.db"));
     createMemoryStore(db).add({ section: "env", area: "[a]", rule: "r", evidence: "e" }); // 키워드가 비어 있어 기동 때 보강한다
-    db.close();
+    db.close(true); // true가 없으면 저장소의 prepared statement가 가비지 컬렉션될 때까지 파일이 열려 있어 폴더를 지우지 못한다 (EBUSY)
     // 실행 파일이 없는 PATH — claude도(macOS·Linux) cmd도(Windows) 찾지 못해 Bun.spawn이 예외를 던진다
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== "PATH"));
     const server = Bun.spawn([process.execPath, join(import.meta.dir, "..", "memory", "server.ts")], {
