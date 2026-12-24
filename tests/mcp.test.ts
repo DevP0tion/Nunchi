@@ -1,12 +1,12 @@
 // bun test tests/mcp.test.ts
 // MCP 핸드셰이크 + tools/list 스모크. stdio는 개행 구분 JSON-RPC.
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { io as ioc } from "socket.io-client";
-import { loadConfig, resolveDocDir } from "../hooks/config.ts";
+import { DEFAULTS, loadConfig, resolveDocDir } from "../hooks/config.ts";
 import { assignFreePort, connectMemory, type MemoryClient } from "../memory/client.ts";
 import { resolveMemoryPort } from "../memory/memory-config.ts";
 import { readDelivered } from "../memory/session-state.ts";
@@ -563,6 +563,41 @@ async function withMcp(
     await rmProject(dir);
   }
 }
+
+// ── 플러그인 설정 (userConfig) ──
+const MANIFEST = JSON.parse(readFileSync(new URL("../.claude-plugin/plugin.json", import.meta.url), "utf8"));
+/** Claude Code가 MCP 서버에 넘기는 값 — 훅과 달리 CLAUDE_PLUGIN_OPTION_*를 넘기지 않고, 매니페스트 env의 참조만 바꿔 넣는다.
+ *  정하지 않은 항목은 매니페스트의 default, 그것도 없으면 빈 문자열이 된다 (2.1.187~2.1.357을 실행해 확인) */
+const mcpEnv = (options: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries<string>(MANIFEST.mcpServers.nunchi.env ?? {}).map(([k, v]) =>
+    [k, v.replace(/\$\{user_config\.(\w+)\}/g, (_, o) => options[o] ?? MANIFEST.userConfig[o].default ?? "")]));
+
+test("플러그인 설정: 항목마다 MCP에 넘기고, 아무것도 정하지 않으면 기본값 그대로다", () => {
+  expect(MANIFEST.mcpServers.nunchi.env).toEqual(Object.fromEntries(
+    Object.keys(MANIFEST.userConfig).map((k) => [`CLAUDE_PLUGIN_OPTION_${k.toUpperCase()}`, `\${user_config.${k}}`])
+  ));
+  const env = mcpEnv({});
+  Object.assign(process.env, env);
+  try {
+    expect(loadConfig(join(tmpdir(), "nunchi-no-project"))).toEqual(DEFAULTS);
+  } finally {
+    for (const k of Object.keys(env)) delete process.env[k];
+  }
+});
+
+test("플러그인 설정: MCP가 훅과 같은 폴더의 DB를 쓰고, 정하지 않은 항목은 대시보드에 기본값으로 나온다", async () => {
+  await withMcp(async ({ dir }) => {
+    expect(existsSync(join(dir, ".claude", "custom", "memory.db"))).toBe(true);
+    expect(existsSync(join(dir, ".claude", "nunchi"))).toBe(false); // 값을 못 받으면 여기에 따로 기록한다
+    const raw = ioc(`http://127.0.0.1:${resolveMemoryPort(dir)}`, { reconnection: false });
+    try {
+      const { source } = await raw.timeout(5000).emitWithAck("cfg:get");
+      expect(source).toMatchObject({ port: "project", path: "env", "auto-start": "default", "external-address": "default", "policy-priority": "default" });
+    } finally {
+      raw.close();
+    }
+  }, { env: mcpEnv({ path: ".claude/custom" }) }); // .claude 안에 둔다 — rmProject가 nunchi.json(포트)을 먼저 지우면 서버를 끄지 못한다
+}, 25000);
 
 test("nunchi_record: topics·없는 이름·new_topics", async () => {
   await withMcp(async ({ call, text, json }) => {

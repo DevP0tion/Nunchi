@@ -18755,9 +18755,8 @@ if (import.meta.main) {
         try {
           file = JSON.parse(readFileSync5(join5(projectDir, ".claude", "nunchi.json"), "utf8").trim()) ?? {};
         } catch {}
-        const env = envConfig();
         const config = loadConfig(projectDir);
-        const source = Object.fromEntries(Object.keys(config).map((k) => [k, Object.hasOwn(file, k) ? "project" : Object.hasOwn(env, k) ? "env" : "default"]));
+        const source = Object.fromEntries(Object.entries(config).map(([k, v]) => [k, Object.hasOwn(file, k) ? "project" : v === DEFAULTS[k] ? "default" : "env"]));
         const memory = {
           file: configPath,
           db: memoryConfig.db,

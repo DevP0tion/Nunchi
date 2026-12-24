@@ -1,6 +1,7 @@
 // nunchi config loader (Bun/TypeScript)
 // 우선순위: 프로젝트 .claude/nunchi.json > plugin userConfig(CLAUDE_PLUGIN_OPTION_*) > DEFAULTS
-// userConfig는 plugin.json에 선언되고 Claude Code가 환경 변수로 주입한다.
+// userConfig는 plugin.json에 선언한다. Claude Code는 그 값을 훅에만 환경 변수로 넘기므로,
+// 항목을 더하면 plugin.json의 mcpServers.nunchi.env에도 적는다 — 빠지면 훅과 MCP가 서로 다른 서버·DB를 쓴다.
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, isAbsolute, dirname } from "node:path";
 import { homedir } from "node:os";
