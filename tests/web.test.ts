@@ -1,11 +1,11 @@
 // bun test tests/web.test.ts
-// 웹 대시보드: 설정 정규화 + 토큰 인증 + 정적 서빙
-import { expect, test } from "bun:test";
+// 웹 대시보드: 설정 정규화 + 토큰 인증 + 출처 검사 + 정적 서빙
+import { expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { io as ioc } from "socket.io-client";
-import { loadMemoryConfig, resolveMemoryPort } from "../memory/server.ts";
+import { allowOrigin, loadMemoryConfig, resolveMemoryPort } from "../memory/server.ts";
 import { assignFreePort, connectMemory } from "../memory/client.ts";
 import { rmProject } from "./helpers.ts";
 
@@ -35,6 +35,69 @@ test("loadMemoryConfig: 구버전 host 문자열 정규화 + web/token 기본값
   expect(loadMemoryConfig(cfgFile({ token: "" })).token).toBe(null);
   expect(loadMemoryConfig(cfgFile({ token: "s3cret" })).token).toBe("s3cret");
 });
+
+test("loadMemoryConfig: 셸 문자가 든 model은 버리고 로그를 남긴다 (Windows에서 cmd /c의 인자가 된다)", () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const model of [null, "haiku", "claude-haiku-4-5-20251001", "opus[1m]", "us.anthropic.claude-haiku-4-5-v1:0"])
+      expect(loadMemoryConfig(cfgFile({ model })).model).toBe(model);
+    expect(log).not.toHaveBeenCalled();
+    const bad = ["x&calc", "x|calc", "x>f", "%PATH%", "x y", "x\ncalc", 5];
+    for (const model of bad) expect(loadMemoryConfig(cfgFile({ model, port: 5000 }))).toMatchObject({ model: null, port: 5000 });
+    expect(log).toHaveBeenCalledTimes(bad.length);
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test("allowOrigin: Origin이 없거나 이 서버의 주소일 때만, Host와는 외부에 연 경우에만 비교한다", () => {
+  const at = (origin: string | undefined, host: string, open = false, port = 41720) => allowOrigin({ origin, host }, port, open);
+  expect(at(undefined, "127.0.0.1:41720")).toBe(true); // 훅·MCP 클라이언트
+  expect(at("http://127.0.0.1:41720", "127.0.0.1:41720")).toBe(true);
+  expect(at("http://localhost:41720", "localhost:41720")).toBe(true);
+  expect(at("http://127.0.0.1", "127.0.0.1", false, 80)).toBe(true); // 브라우저는 기본 포트를 뺀다
+  for (const other of ["https://other-site.example", "http://localhost:3000", "null", ""])
+    for (const open of [false, true]) expect(at(other, "127.0.0.1:41720", open)).toBe(false);
+  // DNS 리바인딩: 공격자의 이름으로 Origin과 Host가 같다
+  expect(at("http://rebind.example:41720", "rebind.example:41720")).toBe(false);
+  // 외부에 열면 접속한 주소의 대시보드를 받는다 (https는 앞단 프록시)
+  expect(at("http://192.168.0.10:41720", "192.168.0.10:41720", true)).toBe(true);
+  expect(at("https://nunchi.example", "nunchi.example", true)).toBe(true);
+});
+
+test(
+  "출처 검사: 다른 출처의 페이지는 거부, Origin 없는 접속과 대시보드 자신은 허용",
+  async () => {
+    const A = mkdtempSync(join(tmpdir(), "nunchi-origin-"));
+    const base = `http://127.0.0.1:${await assignFreePort(A)}`;
+    const mem = await connectMemory(A); // 훅·MCP 클라이언트 — Origin을 보내지 않는다
+    try {
+      expect(await mem.stamp()).toBe(null);
+      const connects = (origin: string, transport: string) =>
+        new Promise<boolean>((resolve) => {
+          const s = ioc(base, { reconnection: false, transports: [transport], extraHeaders: { origin } });
+          s.once("connect", () => { s.close(); resolve(true); });
+          s.once("connect_error", () => { s.close(); resolve(false); });
+        });
+      for (const transport of ["websocket", "polling"]) {
+        expect(await connects(base, transport)).toBe(true);
+        expect(await connects("https://other-site.example", transport)).toBe(false);
+      }
+      // <script>(JSONP)와 DNS 리바인딩은 Origin 없는 GET으로 세션을 연다 — 그 뒤 데이터를 싣는 POST도 검사해야 막힌다
+      const post = async (origin: string) => {
+        const url = `${base}/socket.io/?EIO=4&transport=polling&j=0`;
+        const sid = /sid\\":\\"([^\\]+)/.exec(await (await fetch(url)).text())![1];
+        return (await fetch(`${url}&sid=${sid}`, { method: "POST", headers: { origin }, body: "d=40" })).status;
+      };
+      expect(await post(base)).toBe(200);
+      expect(await post("https://other-site.example")).toBe(400);
+    } finally {
+      await mem.shutdown();
+      await rmProject(A);
+    }
+  },
+  20000
+);
 
 test(
   "token: 클라이언트는 config 토큰으로 접속, 무토큰 원시 접속은 거부",
