@@ -1283,7 +1283,7 @@
     // ── Settings: 프로젝트 .claude/nunchi.json — 바꾸는 즉시 저장 (cfg:set). 서버가 키·값을 검사한다 ──
     const SETTINGS = [
       { group: "종료 점검", items: [
-        { key: "check-on-commit", type: "bool", label: "커밋·푸시 뒤 점검", desc: "커밋·푸시를 작업 신호로 봅니다. 끄면 편집 횟수·턴 수 기준으로만 점검합니다." },
+        { key: "check-on-commit", type: "bool", label: "커밋·푸시 뒤 안내·점검", desc: "커밋·푸시를 작업 신호로 봅니다. 직후에 기록을 안내하고, 기록 없이 응답이 끝나면 점검합니다. 끄면 안내하지 않고 편집 횟수·턴 수 기준으로만 점검합니다." },
         { key: "check-agent-calls", type: "int", label: "서브에이전트 호출 기준", desc: "서브에이전트에 이 횟수만큼 맡기면 편집 10회와 같게 봅니다. 0이면 세지 않습니다." },
         { key: "check-output", type: "bool", label: "점검 결과를 글로 답하기", desc: "끄면(기본) 기록·갱신 도구만 호출하고 결과를 글로 쓰지 않게 지시합니다." },
       ] },

@@ -78,6 +78,9 @@ function hookProjectDir() {
     process.exit(0);
   return dir;
 }
+function isCommit(tool, toolInput) {
+  return /^(Bash|PowerShell)$/.test(String(tool)) && /\bgit\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit|push)\b/.test(String(toolInput?.command ?? ""));
+}
 function readJson(p) {
   try {
     if (existsSync(p))
@@ -239,6 +242,9 @@ var save = () => {
     writeFileSync2(statePath, JSON.stringify(state));
   } catch {}
 };
+try {
+  rmSync(join2(stateDir, `${sessionId}.noticed`), { force: true });
+} catch {}
 if (input.stop_hook_active) {
   try {
     state.offset = statSync(String(input.transcript_path)).size;
@@ -282,7 +288,7 @@ function scan(text) {
       const inp = c.input ?? {};
       if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(name))
         state.edits++;
-      else if (/^(Bash|PowerShell)$/.test(name) && /\bgit\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit|push)\b/.test(String(inp.command ?? "")))
+      else if (isCommit(name, inp))
         state.commit = true;
       else if (/^(Agent|Task)$/.test(name) && !/^(Explore|Plan|claude-code-guide|web-fetch)$/.test(String(inp.subagent_type ?? "")))
         state.agents++;

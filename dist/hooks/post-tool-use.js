@@ -78,6 +78,9 @@ function hookProjectDir() {
     process.exit(0);
   return dir;
 }
+function isCommit(tool, toolInput) {
+  return /^(Bash|PowerShell)$/.test(String(tool)) && /\bgit\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit|push)\b/.test(String(toolInput?.command ?? ""));
+}
 function readJson(p) {
   try {
     if (existsSync(p))
@@ -214,6 +217,9 @@ var init_config = __esm(() => {
 
 // hooks/post-tool-use.ts
 init_config();
+import { mkdirSync as mkdirSync3, writeFileSync as writeFileSync3 } from "fs";
+import { join as join3 } from "path";
+import { tmpdir } from "os";
 
 // hooks/topic.ts
 init_config();
@@ -459,13 +465,30 @@ ${outside.map((r) => `- #${r.id} \xB7 ${r.area}`).join(`
 }
 
 // hooks/post-tool-use.ts
+var COMMIT_NOTICE = [
+  "[nunchi] \uCEE4\uBC0B\xB7\uD478\uC2DC \uBA85\uB839\uC774 \uC2E4\uD589\uB428 \u2014 \uC774 \uD504\uB85C\uC81D\uD2B8\uB294 \uC791\uC5C5\uC744 \uB9C8\uBB34\uB9AC\uD558\uB294 \uC751\uB2F5 \uC548\uC5D0\uC11C \uAE30\uB85D\uAE4C\uC9C0 \uB0A8\uAE34\uB2E4. " + "\uD560 \uC77C\uC774 \uB0A8\uC558\uC73C\uBA74 \uADF8 \uC77C\uC744 \uB9C8\uCE5C \uB4A4, \uB9C8\uC9C0\uB9C9 \uB2F5\uC744 \uC4F0\uAE30 \uC804\uC5D0 \uC544\uB798\uC5D0\uC11C \uD574\uB2F9\uD558\uB294 \uAC83\uB9CC \uD55C\uB2E4 (\uC774\uBBF8 \uD55C \uAC83\uC740 \uBC18\uBCF5\uD558\uC9C0 \uC54A\uB294\uB2E4).",
+  "- \uC644\uACB0\uB41C \uC791\uC5C5(\uC55E \uC751\uB2F5\uC5D0\uC11C \uB05D\uB0B8 \uAC83 \uD3EC\uD568, \uB2E8\uC21C \uCEE4\uBC0B\xB7\uD478\uC2DC\uB294 \uC81C\uC678): nunchi_search\uB85C \uC720\uC0AC task \uD56D\uBAA9\uC744 \uCC3E\uC544 nunchi_update(edit \uC808\uCC28 \uAD50\uC815 / confirm \uC7AC\uD655\uC778), \uC5C6\uC73C\uBA74 nunchi_record(section: task)",
+  "- \uD310\uB2E8\uC774 \uC2E4\uC81C \uACB0\uACFC\uC640 \uC5B4\uAE0B\uB09C \uC77C\xB7\uC0AC\uC6A9\uC790\uAC00 \uC88B\uB2E4\uACE0 \uD55C \uBC29\uC2DD\xB7\uD658\uACBD \uD2B9\uC774\uC0AC\uD56D: nunchi_record(\uC2E0\uADDC) \uB610\uB294 nunchi_update(confirm). \uC758\uC2EC\uB9CC \uB4E4\uC5C8\uC73C\uBA74 nunchi_record(section: observe)",
+  "- \uC790\uB3D9 \uC8FC\uC785\uB41C \uBCF4\uC815 \uD56D\uBAA9 \uC911 \uC2E4\uC81C\uB85C \uC801\uC6A9\uD55C \uAC83: nunchi_update(confirm\xB7edit\xB7reverse)"
+].join(`
+`);
 var projectDir = hookProjectDir();
 var input = await readStdinJson();
 var sid = input.session_id;
 if (!sid)
   process.exit(0);
+var out = [];
 try {
-  const docDir = resolveDocDir(projectDir, loadConfig(projectDir));
+  const cfg = loadConfig(projectDir);
+  if (cfg["check-on-commit"] && !input.agent_id && isCommit(input.tool_name, input.tool_input)) {
+    try {
+      const dir = join3(tmpdir(), "nunchi");
+      mkdirSync3(dir, { recursive: true });
+      writeFileSync3(join3(dir, `${sid.replace(/[^\w-]/g, "")}.noticed`), "", { flag: "wx" });
+      out.push(COMMIT_NOTICE);
+    } catch {}
+  }
+  const docDir = resolveDocDir(projectDir, cfg);
   const state = readSessionState(docDir, sid);
   const act = input.tool_input?.action;
   if (state && input.agent_id && String(input.tool_name ?? "").endsWith("nunchi_topic") && (act === undefined || act === "set" || act === "clear")) {
@@ -474,9 +497,12 @@ try {
     process.exit(0);
   }
   if (state && state.rev !== readDelivered(docDir, sid, input.agent_id)) {
-    const block = formatTopicsBlock(state.topics ?? (state.topic ? [state.topic] : []), true);
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: block.slice(0, 8000) } }));
+    out.push(formatTopicsBlock(state.topics ?? (state.topic ? [state.topic] : []), true).slice(0, 8000));
     writeDelivered(docDir, sid, input.agent_id, state.rev);
   }
 } catch {}
+if (out.length)
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: out.join(`
+
+`) } }));
 process.exit(0);

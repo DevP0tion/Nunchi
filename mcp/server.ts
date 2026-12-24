@@ -112,10 +112,12 @@ server.registerTool(
         ...(tagged?.length && { tagged }),
         ...(active?.length && { note: `태그 없음 — 적용 중인 주제: ${active.join(", ")}. 맞는 것이 있으면 nunchi_topic(link)로 붙인다` }),
       };
-      if (!similar.length) return ok({ id, ...extra });
+      // id, section이 맨 앞 — 종료 점검 훅(stop-check의 scan)이 도구 결과에서 `"id":N,"section":"task"`를 찾아 작업 기록 id로 기억한다.
+      // 방금 만든 항목에도 싣는다: 없으면 이 세션이 만든 작업 기록을 갱신해도 작업 기록으로 세지 않아 점검이 다시 뜬다
+      const made = { id, section: a.section };
+      if (!similar.length) return ok({ ...made, ...extra });
       return ok({
-        id,
-        // id, section이 맨 앞 — 주기 점검 훅(stop-check의 scan)이 도구 결과에서 `"id":N,"section":"task"`를 찾아 작업 기록 id로 기억한다
+        ...made,
         similar: similar.map(({ id, section, kind, confidence, area, rule }) => ({ id, section, kind, confidence, area, rule })),
         next: SIMILAR_NEXT,
         ...extra,

@@ -5,6 +5,7 @@
 //  (b) 작업 신호와 자동 주입된 보정 항목이 있는데, 작업 기록 외의 기록·갱신이 없다
 //  (c) CHECK_EVERY턴 동안 기록이 하나도 없다
 // .claude/nunchi.json: check-on-commit=false면 커밋·푸시를 작업 신호에서 빼고, check-output=true가 아니면(기본) 결과를 글로 답하지 말라고 지시한다.
+// 커밋·푸시 직후에는 post-tool-use가 같은 응답 안에서 기록하라고 먼저 알린다 — 그대로 기록했으면 (a)는 뜨지 않는다.
 // 훅은 모델의 답을 숨길 수 없다(suppressOutput은 효과 없음) — check-output은 문구의 지시만 바꾼다.
 // 턴 수만 세던 때는 대부분의 세션(사용자 메시지 1~5회)에서 점검이 뜨지 않았다.
 // - stop_hook_active 가드로 무한 루프 방지
@@ -12,7 +13,7 @@
 import { closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { hookProjectDir, loadConfig, readStdinJson } from "./config.ts";
+import { hookProjectDir, isCommit, loadConfig, readStdinJson } from "./config.ts";
 
 const projectDir = hookProjectDir(); // Claude Code 밖(다른 harness)이면 점검하지 않고 종료
 
@@ -74,6 +75,13 @@ const save = () => {
   }
 };
 
+// 커밋 직후 안내(post-tool-use)는 응답마다 한 번이다 — 응답이 끝났으니 표시를 지운다
+try {
+  rmSync(join(stateDir, `${sessionId}.noticed`), { force: true });
+} catch {
+  /* 남아 있으면 다음 커밋에 안내가 빠질 뿐이다 — 점검은 그대로 뜬다 */
+}
+
 // 직전 Stop hook이 이미 진행을 막은 상태면 즉시 통과 (루프 가드).
 // 점검에 응답한 기록이 다음 구간의 "기록 있음"으로 세지지 않도록 기준선을 응답 뒤로 옮긴다
 if (input.stop_hook_active) {
@@ -118,9 +126,7 @@ function scan(text: string): void {
       const name = String(c.name);
       const inp = c.input ?? {};
       if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(name)) state.edits++;
-      // git의 하위 명령이 commit·push일 때만 (git log --grep commit 같은 인자는 세지 않는다)
-      else if (/^(Bash|PowerShell)$/.test(name) && /\bgit\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit|push)\b/.test(String(inp.command ?? "")))
-        state.commit = true;
+      else if (isCommit(name, inp)) state.commit = true;
       // 서브에이전트의 대화 기록은 읽지 않는다 — 맡긴 것 자체를 작업으로 본다. 파일을 읽기만 하는 내장 종류는 뺀다
       else if (/^(Agent|Task)$/.test(name) && !/^(Explore|Plan|claude-code-guide|web-fetch)$/.test(String(inp.subagent_type ?? ""))) state.agents++;
       else if (/nunchi_record$/.test(name)) {

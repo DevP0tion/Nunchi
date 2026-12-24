@@ -11,7 +11,7 @@ import { loadConfig, resolveDocDir } from "../hooks/config.ts";
 import { assignFreePort, connectMemory, type MemoryClient } from "../memory/client.ts";
 import { resolveMemoryPort } from "../memory/memory-config.ts";
 import { Database } from "bun:sqlite";
-import { readDelivered, readSessionState, writeDelivered } from "../memory/session-state.ts";
+import { readDelivered, readSessionState, writeDelivered, writeSessionState } from "../memory/session-state.ts";
 import { formatTopicList } from "../hooks/topic.ts";
 import { rmProject, setTopic } from "./helpers.ts";
 
@@ -933,6 +933,47 @@ test(
     } finally {
       await mem.shutdown();
       await rmProject(dir);
+    }
+  },
+  30000
+);
+
+test(
+  "post-tool-use: 커밋·푸시 직후 기록을 안내한다 — 응답마다 한 번, 서브에이전트와 check-on-commit: false는 제외",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nunchi-hook-notice-"));
+    const sid = `n${Date.now()}`;
+    const use = async (command: string, extra: object = {}) =>
+      ctxOf(await runHook("post-tool-use.ts", dir, { session_id: sid, tool_name: "Bash", tool_input: { command }, ...extra }));
+    const stop = (extra: object = {}) => runHook("stop-check.ts", dir, { session_id: sid, cwd: dir, ...extra });
+    try {
+      // 커밋이 아닌 명령과 서브에이전트의 커밋에는 붙지 않고, 이 응답의 안내를 써 버리지도 않는다
+      expect(await use("git log --grep commit")).toBe("");
+      expect(await use("git commit -m x", { agent_id: "a1" })).toBe("");
+      const notice = await use("git add -A && git commit -m x");
+      expect(notice).toContain("nunchi_record(section: task)");
+      // 커밋만 요청한 응답에서 커밋 절차를 작업 기록으로 남기지 않게 한다
+      expect(notice).toContain("단순 커밋·푸시는 제외");
+      // 작업 기록이 남으면 종료 점검의 (a)는 뜨지 않으므로 판단 어긋남과 주입 항목도 안내가 함께 묻는다
+      expect(notice).toContain("환경 특이사항");
+      expect(notice).toContain("자동 주입된 보정 항목");
+      // 같은 응답의 다음 커밋·푸시에는 다시 붙지 않는다
+      expect(await use("git push origin dev")).toBe("");
+      // 응답이 끝나면 다음 커밋에 다시 붙는다 — 점검에 답한 뒤의 종료(stop_hook_active)도 같다
+      await stop();
+      expect(await use("git push origin dev", { tool_name: "PowerShell" })).toBe(notice);
+      await stop({ stop_hook_active: true });
+      // 주제가 바뀐 호출과 겹치면 한 출력에 함께 싣는다 (훅의 출력은 JSON 하나다)
+      writeSessionState(docDirOf(dir), sid, { rev: 1, topic: { id: 1, name: "배포 주제", description: "", folders: [], areas: [] } });
+      const both = await use("git commit -m y");
+      expect(both).toContain(notice);
+      expect(both).toContain("현재 주제: 배포 주제");
+      // 커밋·푸시를 작업 신호로 보지 않는 설정이면 안내하지 않는다
+      await stop();
+      writeFileSync(join(dir, ".claude", "nunchi.json"), JSON.stringify({ "check-on-commit": false }));
+      expect(await use("git commit -m z")).toBe("");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   },
   30000

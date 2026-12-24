@@ -16708,6 +16708,9 @@ function hookProjectDir() {
     process.exit(0);
   return dir;
 }
+function isCommit(tool, toolInput) {
+  return /^(Bash|PowerShell)$/.test(String(tool)) && /\bgit\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit|push)\b/.test(String(toolInput?.command ?? ""));
+}
 function readJson(p) {
   try {
     if (existsSync(p))

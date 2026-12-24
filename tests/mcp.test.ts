@@ -65,6 +65,8 @@ test(
       expect(rec.result?.isError).toBeFalsy();
       const recId = JSON.parse(rec.result!.content[0].text).id as number;
       expect(typeof recId).toBe("number");
+      // 종료 점검 훅(stop-check의 scan)이 이 앞부분으로 작업 기록 id를 기억한다 — 이 세션이 만든 기록의 갱신도 작업 기록으로 센다
+      expect(rec.result!.content[0].text).toStartWith(`{"id":${recId},"section":"task"`);
       // task 대상 reverse → 권장(level) 전용이라 isError로 거부
       send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "nunchi_update", arguments: {
         id: recId, action: "reverse", evidence: "2026-07-09 x",
@@ -192,8 +194,8 @@ test(
       const se = JSON.parse(seText);
       expect(se.similar.map((e: { id: number }) => e.id)).toEqual([so.id]); // 기본 검색이 빼는 관찰도 후보에 나온다
       expect(["evidence" in se.similar[0], typeof se.next]).toEqual([false, "string"]);
-      // 주기 점검 훅(stop-check의 scan)이 도구 결과에서 `"id":N,"section":"task"`를 찾는다 — 필드가 id, section 순으로 시작해야 한다
-      expect(seText).toContain(`"similar":[{"id":${so.id},"section":"observe"`);
+      // 종료 점검 훅(stop-check의 scan)이 도구 결과에서 `"id":N,"section":"task"`를 찾는다 — 필드가 id, section 순으로 시작해야 한다
+      expect(seText).toStartWith(`{"id":${se.id},"section":"env","similar":[{"id":${so.id},"section":"observe"`);
       const into = await call(22, "nunchi_update", { id: so.id, action: "promote", into: se.id });
       expect(JSON.parse(into.result!.content[0].text)).toEqual({ updated: true });
       const intoTree = JSON.parse((await call(23, "nunchi_list", { tree: se.id })).result!.content[0].text).tree;

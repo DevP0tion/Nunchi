@@ -10556,6 +10556,9 @@ function hookProjectDir() {
     process.exit(0);
   return dir;
 }
+function isCommit(tool, toolInput) {
+  return /^(Bash|PowerShell)$/.test(String(tool)) && /\bgit\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit|push)\b/.test(String(toolInput?.command ?? ""));
+}
 function readJson(p) {
   try {
     if (existsSync(p))
@@ -24029,10 +24032,11 @@ server.registerTool("nunchi_record", {
       ...tagged?.length && { tagged },
       ...active?.length && { note: `\uD0DC\uADF8 \uC5C6\uC74C \u2014 \uC801\uC6A9 \uC911\uC778 \uC8FC\uC81C: ${active.join(", ")}. \uB9DE\uB294 \uAC83\uC774 \uC788\uC73C\uBA74 nunchi_topic(link)\uB85C \uBD99\uC778\uB2E4` }
     };
+    const made = { id, section: a.section };
     if (!similar.length)
-      return ok({ id, ...extra });
+      return ok({ ...made, ...extra });
     return ok({
-      id,
+      ...made,
       similar: similar.map(({ id, section, kind, confidence, area, rule }) => ({ id, section, kind, confidence, area, rule })),
       next: SIMILAR_NEXT,
       ...extra

@@ -42,7 +42,8 @@ export interface NunchiConfig {
   "policy-priority": "nunchi" | "ponytail" | null;
   /** 종료 점검: 서브에이전트에 작업을 이만큼 맡기면 편집 10회와 같게 보고 점검한다. 0 = 서브에이전트 호출을 작업으로 보지 않는다 */
   "check-agent-calls": number;
-  /** 종료 점검: 커밋·푸시를 작업 신호로 본다. false면 커밋·푸시만으로는 점검하지 않는다 (편집 횟수·턴 수 기준은 그대로) */
+  /** 커밋·푸시를 작업 신호로 본다 — 직후에 기록을 안내하고, 기록 없이 응답이 끝나면 점검한다.
+   *  false면 안내하지 않고 커밋·푸시만으로는 점검하지 않는다 (편집 횟수·턴 수 기준은 그대로) */
   "check-on-commit": boolean;
   /** 종료 점검: true면 점검 결과를 글로 답하게 한다. 기본(false)은 기록·갱신 도구만 호출하고 글은 쓰지 말라고 지시한다 */
   "check-output": boolean;
@@ -103,6 +104,11 @@ export function hookProjectDir(): string {
   const dir = process.env.CLAUDE_PROJECT_DIR;
   if (!dir) process.exit(0);
   return dir;
+}
+
+/** 커밋·푸시 명령인가 — git의 하위 명령이 commit·push일 때만 (git log --grep commit 같은 인자는 세지 않는다) */
+export function isCommit(tool: unknown, toolInput: Record<string, unknown> | undefined): boolean {
+  return /^(Bash|PowerShell)$/.test(String(tool)) && /\bgit\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit|push)\b/.test(String(toolInput?.command ?? ""));
 }
 
 function readJson(p: string): Partial<NunchiConfig> {
