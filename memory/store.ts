@@ -38,7 +38,7 @@ export interface MemoryEvent {
   entry_id: number;
   /** 승격 계보의 canonical 부모 (관찰 기록 시 지정) */
   parent_id: number | null;
-  /** 자유 참조 링크 (JSON 배열 문자열, 비권위) */
+  /** 자유 참조 링크 (JSON 배열 문자열, 참고용) */
   refs: string;
   /** 이벤트별 데이터 (JSON) */
   payload: string;
@@ -84,7 +84,7 @@ export function isCore(e: Pick<MemoryEntry, "section" | "kind" | "confidence">):
     (e.section === "prevent" || (e.section === "recommend" && e.kind === "method"));
 }
 
-/** 항목의 관계 트리 — 승격 계보(canonical) + 도메인 형제(파생) + 자유 참조(비권위) */
+/** 항목의 관계 트리 — 승격 계보(canonical) + 도메인 형제(파생) + 자유 참조(참고용) */
 export interface MemoryTree {
   entry: MemoryEntry;
   /** 관찰 기록 시 지정한 canonical 부모 */
@@ -693,7 +693,7 @@ export function createMemoryStore(db: Database) {
         return true;
       })();
     },
-    /** 자유 참조 링크 병합 (비권위 — 지워도 canonical 훼손 없음) */
+    /** 자유 참조 링크 병합 (참고용 — 지워도 canonical 훼손 없음) */
     link(id: number, refIds: number[]): boolean {
       return db.transaction(() => {
         const cur = getStmt.get(id) as Row | null;
@@ -727,7 +727,7 @@ export function createMemoryStore(db: Database) {
         .slice(0, limit)
         .map((x) => x.e);
     },
-    /** 항목의 관계 트리: 승격 계보(canonical) + 도메인 형제(파생) + 자유 참조(비권위) */
+    /** 항목의 관계 트리: 승격 계보(canonical) + 도메인 형제(파생) + 자유 참조(참고용) */
     tree(id: number): MemoryTree | null {
       const row = getStmt.get(id) as Row | null;
       if (!row) return null;

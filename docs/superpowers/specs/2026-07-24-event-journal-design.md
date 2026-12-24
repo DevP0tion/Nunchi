@@ -7,7 +7,7 @@
 
 1. **Canonical 저널**: 모든 변경을 append-only `events` 테이블에 기록 — 이력 추적·DB 재구축(replay)·내보내기 기반 git/팀 공유.
 2. **승격 사다리 3단**: 관찰(observe) → 보정 항목(신뢰도 1~2) → 코어(3+). 확신 없는 어긋남 의심 신호를 부담 없이 기록하고, 반복되면 출처를 보존하며 승격.
-3. **트리 연결**: 승격 계보(canonical 단일 부모) + 도메인 계층(area 관례 파싱, 파생) + 자유 참조 링크(비권위 데이터).
+3. **트리 연결**: 승격 계보(canonical 단일 부모) + 도메인 계층(area 관례 파싱, 파생) + 자유 참조 링크(참고용 데이터).
 
 비목표: memory-forest식 다층(4층+) 시간 사다리, 파일 트리 canonical화, DB 간 병합(추후 확장 경로만 확보).
 
@@ -25,7 +25,7 @@ CREATE TABLE events (
              ('add','observe','promote','confirm','reverse','edit','remove','link')),
   entry_id   INTEGER NOT NULL,           -- 대상 항목 id
   parent_id  INTEGER,                    -- 승격 계보: 생성된 항목의 canonical 부모
-  refs       TEXT NOT NULL DEFAULT '[]', -- 자유 참조 링크 (JSON 배열, 비권위)
+  refs       TEXT NOT NULL DEFAULT '[]', -- 자유 참조 링크 (JSON 배열, 참고용)
   payload    TEXT NOT NULL               -- 이벤트별 데이터 (JSON)
 );
 ```
@@ -64,7 +64,7 @@ CREATE TABLE events (
 |---|---|---|---|
 | 승격 계보 (`parent_id`/`sources`) | events (canonical) | 단일 부모 | 규칙의 출처 사건 추적 |
 | 도메인 계층 | 파생 — `area`의 `[도메인: 세부]` 관례 파싱 | 파생 | 영역별 묶음 탐색·대시보드 트리 |
-| 자유 참조 (`refs`) | events `link` 이벤트 → 파생 상태에 병합 | 비권위 데이터 | 관련 항목 상호 참조 |
+| 자유 참조 (`refs`) | events `link` 이벤트 → 파생 상태에 병합 | 참고용 데이터 | 관련 항목 상호 참조 |
 
 memory-forest 원칙: canonical 트리는 승격 계보 하나. 나머지는 지워도 원본 무손상.
 
