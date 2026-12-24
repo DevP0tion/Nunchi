@@ -72,8 +72,9 @@ async function readStdinJson() {
     return {};
   }
 }
-function hookProjectDir() {
-  const dir = process.env.CLAUDE_PROJECT_DIR;
+function hookProjectDir(input) {
+  const codex = process.env.PLUGIN_ROOT && existsSync(join(PLUGIN_ROOT, ".codex-plugin"));
+  const dir = process.env.CLAUDE_PROJECT_DIR || codex && (input.tool_name ? process.cwd() : input.cwd);
   if (!dir)
     process.exit(0);
   return dir;
@@ -4151,6 +4152,8 @@ var init_codex_provider = __esm(() => {
       "codex",
       "exec",
       "--skip-git-repo-check",
+      "--disable",
+      "plugins",
       "--model",
       model,
       "--output-last-message",
@@ -4806,8 +4809,8 @@ function skipsSearch(prompt) {
 }
 
 // hooks/user-prompt-submit.ts
-var projectDir = hookProjectDir();
 var input = await readStdinJson();
+var projectDir = hookProjectDir(input);
 var raw = String(input.prompt ?? input.user_input ?? "");
 if (/^\s*Another Claude session/.test(raw))
   process.exit(0);

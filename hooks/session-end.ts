@@ -3,8 +3,9 @@
 // 서버 미기동이면 스폰하지 않고 통과한다.
 import { hookProjectDir, readStdinJson } from "./config.ts";
 
-const projectDir = hookProjectDir();
-const sid = (await readStdinJson()).session_id;
+const input = await readStdinJson();
+const projectDir = hookProjectDir(input);
+const sid = input.session_id;
 if (!sid) process.exit(0);
 
 try {

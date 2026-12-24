@@ -72,8 +72,9 @@ async function readStdinJson() {
     return {};
   }
 }
-function hookProjectDir() {
-  const dir = process.env.CLAUDE_PROJECT_DIR;
+function hookProjectDir(input) {
+  const codex = process.env.PLUGIN_ROOT && existsSync(join(PLUGIN_ROOT, ".codex-plugin"));
+  const dir = process.env.CLAUDE_PROJECT_DIR || codex && (input.tool_name ? process.cwd() : input.cwd);
   if (!dir)
     process.exit(0);
   return dir;
@@ -220,14 +221,14 @@ init_config();
 import { closeSync, fstatSync, mkdirSync as mkdirSync2, openSync, readdirSync, readFileSync as readFileSync2, readSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "fs";
 import { join as join2 } from "path";
 import { tmpdir } from "os";
-var projectDir = hookProjectDir();
+var input = await readStdinJson();
+var projectDir = hookProjectDir(input);
 var CHECK_EVERY = Math.max(2, parseInt(process.env.NUNCHI_CHECK_EVERY || "10", 10) || 10);
 var EDIT_THRESHOLD = 10;
 var cfg = loadConfig(projectDir);
 var AGENT_CALLS = cfg["check-agent-calls"];
 var AGENT_EDITS = AGENT_CALLS ? EDIT_THRESHOLD / AGENT_CALLS : 0;
 var STATE_TTL_MS = 7 * 86400000;
-var input = await readStdinJson();
 var sessionId = String(input.session_id || "unknown").replace(/[^\w-]/g, "");
 var stateDir = join2(tmpdir(), "nunchi");
 var statePath = join2(stateDir, `${sessionId}.json`);

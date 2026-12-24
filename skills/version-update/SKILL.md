@@ -35,8 +35,12 @@ dev → main → codex-support 순서로 동기화하고 로컬 플러그인 캐
    git commit -m "Merge dev into main — vX.Y.Z (요약)"
    ```
    푸시. main 푸시가 분류기에 간헐적으로 차단됨 — 막히면 사용자 승인을 받는다.
-4. **codex-support 머지** — `git checkout codex-support && git merge main`. codex-support에는 `.claude-plugin`이 없어 modify/delete 충돌이 난다 — `git rm -r .claude-plugin`으로 삭제를 유지하고 머지 커밋. 이어서 `.codex-plugin/plugin.json` 버전 chore 커밋 후 푸시. 이 파일의 `mcpServers.nunchi.args`도 main의 plugin.json과 같은 `${CLAUDE_PLUGIN_ROOT}/dist/mcp/server.js`여야 한다.
-5. **codex 머지 검증** — `git diff main codex-support`가 codex 고유 3파일뿐인지 확인: `.claude-plugin/plugin.json`(삭제), `.codex-plugin/plugin.json`, README Codex 섹션. 그 외가 나오면 머지가 어긋난 것.
+4. **codex-support 머지** — `git checkout codex-support && git merge main`. codex-support에는 `.claude-plugin`이 없어 modify/delete 충돌이 난다 — `git rm -r .claude-plugin`으로 삭제를 유지하고 머지 커밋. 이어서 `.codex-plugin/plugin.json` 버전 chore 커밋 후 푸시. 이 파일의 `mcpServers.nunchi`는 main의 값으로 맞추지 않는다 — Codex는 `args`의 `${CLAUDE_PLUGIN_ROOT}`를 실제 경로로 바꿔 주지 않아 서버가 시작하지 못하므로, Codex의 플러그인 캐시에서 서버 파일을 찾아 불러온다. `cwd`도 넣지 않는다 — 기록이 프로젝트가 아니라 그 폴더에 쌓인다.
+5. **codex 머지 검증** — `git diff main codex-support`가 codex 고유 3파일뿐인지 확인: `.claude-plugin/plugin.json`(삭제), `.codex-plugin/plugin.json`, README Codex 섹션. 그 외가 나오면 머지가 어긋난 것. 이어서 매니페스트의 MCP 명령을 그대로 실행해 도구 5개가 나오는지 확인한다 (dev의 테스트는 이 파일을 볼 수 없다):
+   ```bash
+   T=$(mktemp -d); mkdir -p $T/plugins/cache/x/nunchi-codex/0 && git archive codex-support | tar x -C $T/plugins/cache/x/nunchi-codex/0
+   echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | CODEX_HOME=$T bun -e 'const s=require("./.codex-plugin/plugin.json").mcpServers.nunchi;Bun.spawnSync([s.command,...s.args],{stdio:["inherit","inherit","inherit"]})' | grep -o '"nunchi_[a-z]*"'; rm -rf $T
+   ```
 6. **플러그인 갱신** — `claude plugin marketplace update devp0tion` 후 `claude plugin update nunchi@devp0tion`. plain `nunchi`는 not found.
 7. **구버전 서버 종료** — 갱신 후에도 구버전 캐시 경로의 memory server가 살아 있다. `mem:shutdown` 소켓 이벤트로 정상 종료(DB 닫힘, 포트 41720 닫힘 확인). 같은 세션에서 nunchi MCP 도구를 다시 쓰면 구버전 서버가 재스폰되므로 사용 후 재종료한다.
 

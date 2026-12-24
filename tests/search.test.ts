@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assignFreePort, connectMemory } from "../memory/client.ts";
+import { PROVIDERS } from "../memory/provider/index.ts";
 import { killProvider, pickKeywordsLine, spawnProvider } from "../memory/server.ts";
 import { createMemoryStore } from "../memory/store.ts";
 import { rmProject } from "./helpers.ts";
@@ -38,6 +39,11 @@ test.skipIf(!k32 || getTitle() === null)(
     }
   }
 );
+
+// Codex에서도 nunchi의 훅과 MCP가 동작하므로, 보강 호출이 이들을 다시 실행하면 거기서 남긴 기록이 또 보강을 부른다
+test("codex 공급자: 보강 호출은 플러그인을 끄고 실행한다", () => {
+  expect(PROVIDERS.codex!.argv("m", "out.txt").join(" ")).toMatch(/^codex exec .*--disable plugins .*-$/);
+});
 
 test("spawnProvider: 프롬프트는 stdin으로, 응답은 stdout 파이프로", async () => {
   const proc = spawnProvider([process.platform === "win32" ? "sort" : "cat"], "nunchi-ok\n");

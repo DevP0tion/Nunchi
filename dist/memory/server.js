@@ -16702,8 +16702,9 @@ async function readStdinJson() {
     return {};
   }
 }
-function hookProjectDir() {
-  const dir = process.env.CLAUDE_PROJECT_DIR;
+function hookProjectDir(input) {
+  const codex = process.env.PLUGIN_ROOT && existsSync(join(PLUGIN_ROOT, ".codex-plugin"));
+  const dir = process.env.CLAUDE_PROJECT_DIR || codex && (input.tool_name ? process.cwd() : input.cwd);
   if (!dir)
     process.exit(0);
   return dir;
@@ -16862,6 +16863,8 @@ var init_codex_provider = __esm(() => {
       "codex",
       "exec",
       "--skip-git-repo-check",
+      "--disable",
+      "plugins",
       "--model",
       model,
       "--output-last-message",
