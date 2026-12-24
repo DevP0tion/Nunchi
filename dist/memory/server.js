@@ -16899,6 +16899,10 @@ function loadMemoryConfig(configPath) {
       merged.host = !LOOPBACKS.includes(merged.host);
     merged.web = merged.web === true;
     merged.token = typeof merged.token === "string" && merged.token ? merged.token : null;
+    if (!MEMORY_KEYS.model(merged.model)) {
+      console.error(`[nunchi] ${configPath}: \uC4F8 \uC218 \uC5C6\uB294 model \uAC12\uC774\uB77C \uD0A4\uC6CC\uB4DC \uBCF4\uAC15\uC744 \uB048\uB2E4 \u2014 ${JSON.stringify(merged.model)}`);
+      merged.model = null;
+    }
     return merged;
   } catch {
     return { ...MEMORY_CONFIG_DEFAULTS };
@@ -18212,6 +18216,21 @@ function spawnProvider(argv, prompt) {
     windowsHide: true
   });
 }
+function killProvider(proc) {
+  if (proc.exitCode !== null)
+    return;
+  if (process.platform === "win32")
+    Bun.spawn(["taskkill", "/PID", String(proc.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore", windowsHide: true });
+  else
+    proc.kill();
+}
+function allowOrigin({ origin, host }, port, open) {
+  if (origin === undefined)
+    return true;
+  if (["127.0.0.1", "localhost"].some((h) => origin === new URL(`http://${h}:${port}`).origin))
+    return true;
+  return open && (origin === `http://${host}` || origin === `https://${host}`);
+}
 if (import.meta.main) {
   const projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const { dbPath, configPath, port, memoryConfig } = initMemory(projectDir);
@@ -18233,9 +18252,10 @@ if (import.meta.main) {
     ].join(`
 `);
     const outFile = join5(tmpdir(), `nunchi-kw-${process.pid}-${++kwSeq}.txt`);
-    const proc = spawnProvider(provider.argv(model, outFile), prompt);
-    const timer = setTimeout(() => proc.kill(), ENRICH_TIMEOUT_MS);
+    let timer;
     try {
+      const proc = spawnProvider(provider.argv(model, outFile), prompt);
+      timer = setTimeout(() => killProvider(proc), ENRICH_TIMEOUT_MS);
       let text = await new Response(proc.stdout).text();
       if (provider.output === "file")
         text = readFileSync5(outFile, "utf8");
@@ -18281,6 +18301,7 @@ if (import.meta.main) {
     });
   }
   const io = new Server(httpServer, { serveClient: false });
+  io.engine.use((req, _res, next) => next(allowOrigin(req.headers, port, memoryConfig.host) ? undefined : new Error("\uB2E4\uB978 \uCD9C\uCC98\uC758 \uC694\uCCAD")));
   if (memoryConfig.token) {
     io.use((socket, next) => socket.handshake.auth?.token === memoryConfig.token ? next() : next(new Error("unauthorized")));
   }
@@ -18843,9 +18864,11 @@ export {
   DEFAULT_PORT,
   MEMORY_CONFIG_DEFAULTS,
   MEMORY_CONFIG_FILENAME,
+  allowOrigin,
   checkMemoryPatch,
   hashSecret,
   initMemory,
+  killProvider,
   loadMemoryConfig,
   pickKeywordsLine,
   readRawConfig,

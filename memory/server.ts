@@ -7,7 +7,7 @@
 // memory-config.json: 메모리 서버 전용 설정 — 플러그인 config(nunchi.json/userConfig)와 별개.
 //   플러그인 config는 "어디에"(path)만 정하고, 서버 동작 설정은 전부 이 파일이 담당한다.
 import { Database } from "bun:sqlite";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
 import { Server } from "socket.io";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -101,6 +101,26 @@ export function spawnProvider(argv: string[], prompt: string) {
   });
 }
 
+/** 시간 제한에 걸린 보강 CLI를 끝낸다. Windows에서 kill()은 cmd만 끝내고 실제 CLI는 stdout을 연 채 남으므로
+ *  프로세스 트리째 끝낸다 — kill()을 먼저 부르면 트리를 찾지 못한다 */
+export function killProvider(proc: ReturnType<typeof spawnProvider>): void {
+  if (proc.exitCode !== null) return; // 끝난 프로세스의 pid는 다른 프로세스가 이어받았을 수 있다
+  if (process.platform === "win32")
+    Bun.spawn(["taskkill", "/PID", String(proc.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore", windowsHide: true });
+  else proc.kill();
+}
+
+/** 받아도 되는 요청인가 — 브라우저는 다른 사이트의 페이지에서도 이 포트로 요청을 보낼 수 있다.
+ *  Origin이 없으면(훅·MCP 클라이언트) 받고, 있으면 이 서버의 주소일 때만 받는다. open: host를 외부에 열었는지 */
+export function allowOrigin({ origin, host }: { origin?: string; host?: string }, port: number, open: boolean): boolean {
+  if (origin === undefined) return true;
+  // new URL: 브라우저처럼 기본 포트(80)를 뺀다
+  if (["127.0.0.1", "localhost"].some((h) => origin === new URL(`http://${h}:${port}`).origin)) return true;
+  // 루프백만 열 때는 Host와 비교하지 않는다 — DNS 리바인딩이면 공격자의 이름으로 둘이 같아진다.
+  // shortcut: 외부에 열면 접속 이름을 미리 알 수 없어 리바인딩은 막지 못한다, 그때는 token을 함께 설정할 것
+  return open && (origin === `http://${host}` || origin === `https://${host}`);
+}
+
 if (import.meta.main) {
   const projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const { dbPath, configPath, port, memoryConfig } = initMemory(projectDir);
@@ -126,9 +146,10 @@ if (import.meta.main) {
       `value: ${body}`,
     ].join("\n");
     const outFile = join(tmpdir(), `nunchi-kw-${process.pid}-${++kwSeq}.txt`);
-    const proc = spawnProvider(provider.argv(model!, outFile), prompt);
-    const timer = setTimeout(() => proc.kill(), ENRICH_TIMEOUT_MS);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      const proc = spawnProvider(provider.argv(model!, outFile), prompt); // CLI가 PATH에 없으면 던진다 (macOS·Linux)
+      timer = setTimeout(() => killProvider(proc), ENRICH_TIMEOUT_MS);
       let text = await new Response(proc.stdout).text(); // stdout EOF = 프로세스 종료 대기
       if (provider.output === "file") text = readFileSync(outFile, "utf8");
       return pickKeywordsLine(text);
@@ -180,6 +201,10 @@ if (import.meta.main) {
   // serveClient: false — 번들은 socket.io의 __dirname을 빌드 머신 절대 경로로 박아 client-dist를 못 찾는다.
   // 대시보드 클라이언트는 build.ts가 memory/dashboard에 복사한 socket.io.min.js를 위 정적 경로로 서빙
   const io = new Server(httpServer, { serveClient: false });
+  // 출처 검사는 요청마다 한다 — allowRequest는 첫 핸드셰이크만 보는데, <script>(JSONP)나 DNS 리바인딩의 첫 GET에는
+  // Origin이 없어 통과한다. 데이터를 싣는 POST·WebSocket에는 브라우저가 항상 Origin을 붙인다
+  io.engine.use((req: IncomingMessage, _res: unknown, next: (e?: Error) => void) =>
+    next(allowOrigin(req.headers, port, memoryConfig.host) ? undefined : new Error("다른 출처의 요청")));
   // token 설정 시 모든 접속에 핸드셰이크 토큰 요구 (대시보드·MCP 클라이언트 공통).
   // 구버전 external-address 클라이언트는 토큰을 못 보내므로, 그런 환경에선 token을 설정하지 말 것
   if (memoryConfig.token) {

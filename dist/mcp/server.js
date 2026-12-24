@@ -10747,6 +10747,10 @@ function loadMemoryConfig(configPath) {
       merged.host = !LOOPBACKS.includes(merged.host);
     merged.web = merged.web === true;
     merged.token = typeof merged.token === "string" && merged.token ? merged.token : null;
+    if (!MEMORY_KEYS.model(merged.model)) {
+      console.error(`[nunchi] ${configPath}: \uC4F8 \uC218 \uC5C6\uB294 model \uAC12\uC774\uB77C \uD0A4\uC6CC\uB4DC \uBCF4\uAC15\uC744 \uB048\uB2E4 \u2014 ${JSON.stringify(merged.model)}`);
+      merged.model = null;
+    }
     return merged;
   } catch {
     return { ...MEMORY_CONFIG_DEFAULTS };

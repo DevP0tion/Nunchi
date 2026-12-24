@@ -65,6 +65,11 @@ export function loadMemoryConfig(configPath: string): MemoryConfig {
     merged.web = merged.web === true;
     merged.token =
       typeof merged.token === "string" && merged.token ? merged.token : null;
+    // 파일에 직접 쓴 값도 CLI 인자로 넘어간다 — 대시보드에서 저장할 때와 같은 검사를 거친다
+    if (!MEMORY_KEYS.model(merged.model)) {
+      console.error(`[nunchi] ${configPath}: 쓸 수 없는 model 값이라 키워드 보강을 끈다 — ${JSON.stringify(merged.model)}`);
+      merged.model = null;
+    }
     return merged;
   } catch {
     return { ...MEMORY_CONFIG_DEFAULTS };
@@ -112,7 +117,8 @@ export function readRawConfig(configPath: string): Record<string, unknown> {
 }
 
 /** 대시보드가 바꿀 수 있는 memory-config.json 키와 값 검사 (cfg:server). settingsKey는 cfg:key만 바꾼다.
- *  db는 폴더 밖을 가리키지 못하게 파일 이름만, model은 CLI 인자로 넘어가므로(Windows는 cmd /c) 셸 문자를 받지 않는다 */
+ *  db는 폴더 밖을 가리키지 못하게 파일 이름만, model은 CLI 인자로 넘어가므로(Windows는 cmd /c) 셸 문자를 받지 않는다.
+ *  model은 파일에서 읽을 때도 검사한다 (loadMemoryConfig) */
 const MEMORY_KEYS: Record<string, (v: unknown) => boolean> = {
   db: (v) => typeof v === "string" && /^[\w.-]{1,100}$/.test(v) && !/^\.+$/.test(v),
   port: isPort,
